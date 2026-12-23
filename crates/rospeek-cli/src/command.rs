@@ -72,7 +72,6 @@ pub(crate) enum Command {
 
     /// Browse a bag file in the GUI application
     #[cfg(feature = "gui")]
-    #[command(alias = "app")] // former name
     Gui {
         #[arg(
             value_name = "BAGFILE",
