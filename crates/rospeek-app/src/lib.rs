@@ -3,6 +3,7 @@
 pub mod backend;
 pub mod format;
 pub mod selection;
+pub mod series;
 pub mod timeline;
 pub mod topics;
 pub mod value;

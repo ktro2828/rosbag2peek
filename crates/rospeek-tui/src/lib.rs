@@ -16,6 +16,7 @@ use rospeek_core::RosPeekResult;
 pub mod app;
 mod list;
 mod messages;
+mod plot;
 mod topics;
 mod ui;
 

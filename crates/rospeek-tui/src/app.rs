@@ -8,12 +8,13 @@ use ratatui::Frame;
 use rospeek_app::{
     backend::Backend,
     selection::Selection,
-    worker::{Event, Notify, Worker},
+    worker::{Event, Notify, SeriesKey, Worker},
 };
 use rospeek_core::{BagStats, ExportFormat};
 
 use crate::{
     messages::{MessageList, ViewMode},
+    plot::PlotView,
     topics::TopicList,
     ui,
 };
@@ -24,6 +25,7 @@ const PAGE_SIZE: usize = 100;
 pub(crate) enum Focus {
     Topics,
     Messages,
+    Plot,
 }
 
 /// Line to input a text at the bottom of the screen.
@@ -51,6 +53,7 @@ pub struct App<B: Backend + 'static> {
     pub(crate) stats: Option<BagStats>,
     pub(crate) topics: TopicList,
     pub(crate) messages: Option<MessageList>,
+    pub(crate) plot: PlotView,
     pub(crate) focus: Focus,
     pub(crate) prompt: Option<Prompt>,
     pub(crate) status: Option<Status>,
@@ -74,6 +77,7 @@ impl<B: Backend + 'static> App<B> {
             stats: None,
             topics: TopicList::new(Vec::new()),
             messages: None,
+            plot: PlotView::default(),
             focus: Focus::Topics,
             prompt: None,
             status: None,
@@ -128,8 +132,15 @@ impl<B: Backend + 'static> App<B> {
                         Err(e) => Status::Error(format!("Failed to export: {e}")),
                     });
                 }
+                Event::Series { key, values } => {
+                    if let Some(stats) = &self.stats {
+                        self.plot
+                            .series
+                            .set_values(&key, values, stats.start_ns, |time, value| (time, value));
+                    }
+                }
                 // not requested
-                Event::Series { .. } | Event::Timeline(_) => {}
+                Event::Timeline(_) => {}
             }
         }
     }
@@ -156,32 +167,44 @@ impl<B: Backend + 'static> App<B> {
                 self.request_quit();
             }
             KeyCode::Char('?') => self.show_help = true,
-            KeyCode::Tab | KeyCode::BackTab => {
-                self.focus = match self.focus {
-                    Focus::Topics if self.messages.is_some() => Focus::Messages,
-                    _ => Focus::Topics,
-                };
-            }
+            KeyCode::Tab => self.move_focus(true),
+            KeyCode::BackTab => self.move_focus(false),
             KeyCode::Up | KeyCode::Char('k') => self.step(-1),
             KeyCode::Down | KeyCode::Char('j') => self.step(1),
             KeyCode::PageUp => self.step(-self.page()),
             KeyCode::PageDown => self.step(self.page()),
             KeyCode::Home | KeyCode::Char('g') => self.step(isize::MIN),
             KeyCode::End | KeyCode::Char('G') => self.step(isize::MAX),
-            KeyCode::Char('/') => {
+            KeyCode::Char('/') if self.focus != Focus::Plot => {
                 self.prompt = Some(Prompt::Search {
                     previous: self.search_text().to_string(),
                 });
             }
-            KeyCode::Esc => self.set_search_text(String::new()),
+            KeyCode::Esc if self.focus != Focus::Plot => self.set_search_text(String::new()),
             KeyCode::Char('n') => self.move_page(true),
             KeyCode::Char('p') => self.move_page(false),
             KeyCode::Char('v') => self.switch_mode(),
             KeyCode::Char('e') => self.start_export(),
             KeyCode::Char('y') => self.copy(),
-            _ if self.focus == Focus::Topics => self.handle_topics_key(key.code),
-            _ => self.handle_messages_key(key.code),
+            _ => match self.focus {
+                Focus::Topics => self.handle_topics_key(key.code),
+                Focus::Messages => self.handle_messages_key(key.code),
+                Focus::Plot => self.handle_plot_key(key.code),
+            },
         }
+    }
+
+    fn move_focus(&mut self, forward: bool) {
+        let mut focuses = vec![Focus::Topics];
+        if self.messages.is_some() {
+            focuses.push(Focus::Messages);
+        }
+        if !self.plot.series.is_empty() {
+            focuses.push(Focus::Plot);
+        }
+        let current = focuses.iter().position(|focus| *focus == self.focus);
+        let step = if forward { 1 } else { focuses.len() - 1 };
+        self.focus = focuses[(current.unwrap_or_default() + step) % focuses.len()];
     }
 
     /// Quits, after confirming it if a file would be left incomplete.
@@ -216,7 +239,47 @@ impl<B: Backend + 'static> App<B> {
             KeyCode::Enter | KeyCode::Char(' ') => messages.toggle(),
             KeyCode::Right | KeyCode::Char('l') => messages.open(),
             KeyCode::Left | KeyCode::Char('h') if !messages.leave() => self.focus = Focus::Topics,
+            KeyCode::Char('a') => self.add_plot(),
             _ => {}
+        }
+    }
+
+    fn handle_plot_key(&mut self, code: KeyCode) {
+        match code {
+            KeyCode::Left | KeyCode::Char('h') => self.plot.pan(-0.25),
+            KeyCode::Right | KeyCode::Char('l') => self.plot.pan(0.25),
+            KeyCode::Char('+' | '=') => self.plot.zoom(0.5),
+            KeyCode::Char('-') => self.plot.zoom(2.0),
+            KeyCode::Char('0') | KeyCode::Esc => self.plot.fit(),
+            KeyCode::Char('d') | KeyCode::Delete => {
+                self.plot.remove();
+                if self.plot.series.is_empty() {
+                    self.plot.fit();
+                    self.focus = Focus::Messages;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Plots the field at the cursor for all messages.
+    fn add_plot(&mut self) {
+        let Some(messages) = &self.messages else {
+            return;
+        };
+        let Some(path) = messages.plotted_path() else {
+            let text = "Move to a number or a boolean in the tree to plot it";
+            self.status = Some(Status::Error(text.to_string()));
+            return;
+        };
+        let key = SeriesKey {
+            topic: messages.selection.topic.name.clone(),
+            path,
+        };
+        match self.plot.series.add(key.clone()) {
+            Ok(true) => self.worker.load_series::<B>(key),
+            Ok(false) => {}
+            Err(e) => self.status = Some(Status::Error(e)),
         }
     }
 
@@ -262,6 +325,7 @@ impl<B: Backend + 'static> App<B> {
     fn step(&mut self, amount: isize) {
         match (self.focus, &mut self.messages) {
             (Focus::Messages, Some(messages)) => messages.step(amount),
+            (Focus::Plot, _) => self.plot.step(amount),
             _ => self.topics.step(amount),
         }
     }
