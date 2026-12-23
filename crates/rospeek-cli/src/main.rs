@@ -101,7 +101,7 @@ fn main() -> RosPeekResult<()> {
             };
             println!("✨Success to save {format:?} to: {filename}");
         }
-        Command::App => spawn_app()?,
+        Command::App { bag } => spawn_app(bag)?,
     }
 
     Ok(())

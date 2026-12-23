@@ -1,7 +1,7 @@
 use std::{path::Path, sync::Mutex};
 
 use anyhow::bail;
-use rospeek_core::{BagReader, RawMessage, RosPeekResult, SchemaSet, Topic};
+use rospeek_core::{BagReader, BagStats, RawMessage, RosPeekResult, SchemaSet, Topic};
 use rospeek_db3::Db3Reader;
 use rospeek_mcap::McapReader;
 
@@ -9,6 +9,8 @@ pub trait Backend: Send + Sync {
     fn open<P: AsRef<Path>>(path: P) -> RosPeekResult<Self>
     where
         Self: Sized;
+
+    fn stats(&self) -> BagStats;
 
     fn topics(&self) -> RosPeekResult<Vec<Topic>>;
 
@@ -37,6 +39,10 @@ impl Backend for ReaderBackend {
         Ok(Self {
             inner: Mutex::new(reader),
         })
+    }
+
+    fn stats(&self) -> BagStats {
+        self.inner.lock().unwrap().stats().clone()
     }
 
     fn topics(&self) -> RosPeekResult<Vec<Topic>> {

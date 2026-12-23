@@ -12,3 +12,8 @@ rfd = "0.15.4"
 rospeek-core = { version = "0.1.0", path = "../rospeek-core" }
 rospeek-db3 = { version = "0.1.0", path = "../rospeek-db3" }
 rospeek-mcap = { version = "0.1.0", path = "../rospeek-mcap" }
+
+[dev-dependencies]
+# egui_kittest enables accesskit of egui, so that eframe must also enable it
+eframe = { version = "0.32", default-features = false, features = ["accesskit"] }
+egui_kittest = "0.32"

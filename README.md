@@ -115,7 +115,11 @@ The output file is saved in the current directory, and named after the topic wit
 ### 🎨 GUI
 
 ```bash
+# Open a bag from the application, or drop it on the window
 rospeek app
+
+# Open a bag at startup
+rospeek app <BAG_FILE>
 ```
 
 ## 🚧 Limitations
