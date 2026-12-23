@@ -3605,10 +3605,12 @@ name = "rospeek"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "mcap",
  "rospeek-app",
  "rospeek-core",
  "rospeek-gui",
  "rospeek-tui",
+ "tempfile",
 ]
 
 [[package]]

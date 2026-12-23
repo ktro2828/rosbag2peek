@@ -3,7 +3,11 @@ mod command;
 use clap::Parser;
 use rospeek_app::backend::create_reader;
 use rospeek_core::{ExportFormat, RosPeekResult, export_topic};
-use std::{collections::BTreeMap, path::Path};
+use std::{
+    collections::BTreeMap,
+    io::{self, BufWriter, ErrorKind, Write},
+    path::Path,
+};
 
 use crate::command::{Command, DumpFormat};
 
@@ -14,6 +18,15 @@ struct Cli {
     command: Command,
 }
 
+/// Write into stdout, and finish quietly if the reader such as `head` closes it.
+fn print(write: impl FnOnce(&mut dyn Write) -> io::Result<()>) -> io::Result<()> {
+    let mut out = BufWriter::new(io::stdout().lock());
+    match write(&mut out).and_then(|()| out.flush()) {
+        Err(e) if e.kind() == ErrorKind::BrokenPipe => Ok(()),
+        result => result,
+    }
+}
+
 fn main() -> RosPeekResult<()> {
     let cli = Cli::parse();
 
@@ -21,9 +34,7 @@ fn main() -> RosPeekResult<()> {
         Command::Info { bag } => {
             let reader = create_reader(bag)?;
 
-            println!("{}", reader.stats());
-
-            println!("Topic Information:");
+            let stats = reader.stats();
             // group topics by namespace
             let mut grouped: BTreeMap<String, Vec<_>> = BTreeMap::new();
             for topic in reader.topics()? {
@@ -35,16 +46,23 @@ fn main() -> RosPeekResult<()> {
                     .unwrap_or_else(|| "/".to_string());
                 grouped.entry(key).or_default().push(topic);
             }
-            for (_, mut topics) in grouped {
-                // sort topics by topic name
-                topics.sort_by(|a, b| a.name.cmp(&b.name));
-                for topic in topics {
-                    println!(
-                        "   - Topic: {} | Type: {} | Count: {} | Serialization Format: {}",
-                        topic.name, topic.type_name, topic.count, topic.serialization_format
-                    );
+
+            print(|out| {
+                writeln!(out, "{stats}")?;
+                writeln!(out, "Topic Information:")?;
+                for (_, mut topics) in grouped {
+                    // sort topics by topic name
+                    topics.sort_by(|a, b| a.name.cmp(&b.name));
+                    for topic in topics {
+                        writeln!(
+                            out,
+                            "   - Topic: {} | Type: {} | Count: {} | Serialization Format: {}",
+                            topic.name, topic.type_name, topic.count, topic.serialization_format
+                        )?;
+                    }
                 }
-            }
+                Ok(())
+            })?;
         }
         Command::Show {
             bag,
@@ -55,9 +73,17 @@ fn main() -> RosPeekResult<()> {
             let reader = create_reader(bag)?;
 
             let messages = reader.read_messages_range(&topic, None, None, count, offset)?;
-            messages.iter().enumerate().for_each(|(i, msg)| {
-                println!("[{}] t = {} ns, {} bytes", i, msg.timestamp, msg.data.len())
-            });
+            print(|out| {
+                messages.iter().enumerate().try_for_each(|(i, msg)| {
+                    writeln!(
+                        out,
+                        "[{}] t = {} ns, {} bytes",
+                        i,
+                        msg.timestamp,
+                        msg.data.len()
+                    )
+                })
+            })?;
         }
         Command::Dump {
             bag,
@@ -68,10 +94,15 @@ fn main() -> RosPeekResult<()> {
             limit,
             offset,
         } => {
-            println!(">> Start decoding: {topic}");
+            print(|out| writeln!(out, ">> Start decoding: {topic}"))?;
             let reader = create_reader(bag)?;
-            println!("✨Successfully opened bag, starting to decode messages");
-            println!(">> Start dumping results into {format:?}");
+            print(|out| {
+                writeln!(
+                    out,
+                    "✨Successfully opened bag, starting to decode messages"
+                )
+            })?;
+            print(|out| writeln!(out, ">> Start dumping results into {format:?}"))?;
             let export_format = match format {
                 DumpFormat::Json => ExportFormat::Json,
                 DumpFormat::Csv => ExportFormat::Csv,
@@ -87,7 +118,7 @@ fn main() -> RosPeekResult<()> {
                 limit,
                 offset,
             )?;
-            println!("✨Success to save {format:?} to: {filename}");
+            print(|out| writeln!(out, "✨Success to save {format:?} to: {filename}"))?;
         }
         Command::Tui { bag } => rospeek_tui::run(bag)?,
         #[cfg(feature = "gui")]
