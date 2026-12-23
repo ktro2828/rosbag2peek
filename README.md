@@ -4,26 +4,32 @@
 
 # rospeek
 
-**A blazing-fast, cross-platform ROS 2 bag analyzer written in Rust**
+**⚡ A blazing-fast, cross-platform ROS 2 bag analyzer written in Rust 🦀**
 
 [![build-and-test](https://github.com/ktro2828/rosbag2peek/actions/workflows/build-and-test.yml/badge.svg?branch=main)](https://github.com/ktro2828/rosbag2peek/actions/workflows/build-and-test.yml)
 ![Rust](https://img.shields.io/badge/Rust-2024_edition-6a4ce2?logo=rust)
 ![Bag formats](https://img.shields.io/badge/bag-.mcap_%7C_.db3-6a4ce2)
 
-[Features](#features) • [Benchmark](#benchmark) • [Installation](#installation) • [Usage](#usage) • [Limitations](#limitations)
+[✨ Features](#-features) • [📊 Benchmark](#-benchmark) • [📦 Installation](#-installation) • [🚀 Usage](#-usage) • [🚧 Limitations](#-limitations)
 
 </div>
 
-## Features
+## ✨ Features
 
-- **Fast:** Shows the overview of a 325 MiB bag in 5 ms
-- **No ROS 2 required:** Decodes messages with the definitions embedded in bags
-- **Two formats:** Reads both `.mcap` and `.db3`
-- **Export:** Dumps decoded messages into JSON or CSV
-- **CLI and GUI:** Inspects messages in the terminal or in a desktop application
-- **Cross-platform:** Works on Linux, macOS, and Windows
+<table>
+  <tr>
+    <td align="center" width="33%"><h3>⚡</h3><b>Fast</b><br/>Shows the overview of a 325 MiB bag in 5 ms</td>
+    <td align="center" width="33%"><h3>🔓</h3><b>No ROS 2 required</b><br/>Decodes messages with the definitions embedded in bags</td>
+    <td align="center" width="33%"><h3>🎒</h3><b>Two formats</b><br/>Reads both <code>.mcap</code> and <code>.db3</code></td>
+  </tr>
+  <tr>
+    <td align="center" width="33%"><h3>💾</h3><b>Export</b><br/>Dumps decoded messages into JSON or CSV</td>
+    <td align="center" width="33%"><h3>💻</h3><b>CLI and GUI</b><br/>Inspects messages in the terminal or in a desktop application</td>
+    <td align="center" width="33%"><h3>🌍</h3><b>Cross-platform</b><br/>Works on Linux, macOS, and Windows</td>
+  </tr>
+</table>
 
-## Benchmark
+## 📊 Benchmark
 
 <div align="center">
   <picture>
@@ -33,7 +39,7 @@
 </div>
 
 <details>
-<summary>Results and conditions</summary>
+<summary>🔬 Results and conditions</summary>
 
 | Command                                      | Messages | rospeek | ROS 2 Jazzy | Speedup |
 | -------------------------------------------- | -------: | ------: | ----------: | ------: |
@@ -48,7 +54,7 @@
 
 </details>
 
-## Installation
+## 📦 Installation
 
 ```bash
 git clone https://github.com/ktro2828/rosbag2peek.git
@@ -56,18 +62,18 @@ cd rosbag2peek
 cargo install --path crates/rospeek-cli
 ```
 
-## Usage
+## 🚀 Usage
 
 | Command                              | Description                                    |
 | ------------------------------------ | ---------------------------------------------- |
-| [`rospeek info`](#bag-overview)      | Show the overview of a bag and list topics     |
-| [`rospeek show`](#message-list)      | List the timestamp and size of messages        |
-| [`rospeek dump`](#decode-and-export) | Decode messages and dump them into JSON or CSV |
-| [`rospeek app`](#gui)                | Spawn the GUI application                      |
+| [`rospeek info`](#-bag-overview)      | Show the overview of a bag and list topics     |
+| [`rospeek show`](#-message-list)      | List the timestamp and size of messages        |
+| [`rospeek dump`](#-decode-and-export) | Decode messages and dump them into JSON or CSV |
+| [`rospeek app`](#-gui)                | Spawn the GUI application                      |
 
-Run `rospeek <COMMAND> -h` to see all options.
+💡 Run `rospeek <COMMAND> -h` to see all options.
 
-### Bag overview
+### 🔍 Bag overview
 
 ```console
 $ rospeek info test.db3
@@ -81,14 +87,14 @@ Topic Information:
    - Topic: /test_topic | Type: std_msgs/msg/String | Count: 1 | Serialization Format: cdr
 ```
 
-### Message list
+### 📋 Message list
 
 ```console
 $ rospeek show test.db3 -t /test_topic --count 1
 [0] t = 1234567890 ns, 14 bytes
 ```
 
-### Decode and export
+### 💾 Decode and export
 
 ```bash
 # Dump all messages of /foo/bar into foo.bar.json
@@ -106,13 +112,13 @@ rospeek dump <BAG_FILE> -t /foo/bar --offset 200 --limit 100
 
 The output file is saved in the current directory, and named after the topic with its namespaces separated by dots.
 
-### GUI
+### 🎨 GUI
 
 ```bash
 rospeek app
 ```
 
-## Limitations
+## 🚧 Limitations
 
 > [!NOTE]
 > The following messages cannot be decoded, while `info` and `show` are still available.
