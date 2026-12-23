@@ -2,11 +2,12 @@ use std::{collections::HashMap, path::Path, time::Duration};
 
 use anyhow::bail;
 use egui_kittest::{Harness, kittest::Queryable};
+use rospeek_app::backend::Backend;
 use rospeek_core::{
     BagStats, DefinitionEncoding, ExportFormat, MessageDefinition, RawMessage, RosPeekResult,
     SchemaSet, StorageType, Topic,
 };
-use rospeek_gui::{app::App, backend::Backend};
+use rospeek_gui::app::App;
 
 const TOPIC: &str = "/foo/data";
 const TYPE_NAME: &str = "foo_msgs/msg/Foo";

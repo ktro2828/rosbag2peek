@@ -117,29 +117,3 @@ pub fn value_color(ui: &Ui, value: &serde_json::Value) -> Color32 {
 pub fn primary_button(text: &str) -> Button<'_> {
     Button::new(RichText::new(text).color(Color32::WHITE).strong()).fill(VIOLET)
 }
-
-/// Formats a number with thousands separators.
-pub fn format_count(count: u64) -> String {
-    let digits = count.to_string();
-    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
-    for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(c);
-    }
-    out
-}
-
-#[cfg(test)]
-mod tests {
-    use super::format_count;
-
-    #[test]
-    fn test_format_count() {
-        assert_eq!(format_count(0), "0");
-        assert_eq!(format_count(999), "999");
-        assert_eq!(format_count(1000), "1,000");
-        assert_eq!(format_count(1234567), "1,234,567");
-    }
-}

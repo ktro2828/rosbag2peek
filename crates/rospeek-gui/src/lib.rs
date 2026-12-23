@@ -1,15 +1,12 @@
 use std::path::PathBuf;
 
 use app::App;
-use backend::ReaderBackend;
 
 pub mod app;
-pub mod backend;
 mod panels;
 mod theme;
-mod worker;
 
-pub use backend::create_reader;
+use rospeek_app::backend::ReaderBackend;
 use rospeek_core::RosPeekResult;
 
 const ICON: &[u8] = include_bytes!("../assets/icon.png");

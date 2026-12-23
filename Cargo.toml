@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = [
+    "crates/rospeek-app",
     "crates/rospeek-cli",
     "crates/rospeek-core",
     "crates/rospeek-db3",

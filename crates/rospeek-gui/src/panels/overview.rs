@@ -1,9 +1,10 @@
 use std::path::Path;
 
 use egui::{Grid, RichText, Ui};
-use rospeek_core::{BagStats, StorageType, Topic};
+use rospeek_app::format::{format_count, format_duration, format_size, format_storage};
+use rospeek_core::{BagStats, Topic};
 
-use crate::theme::{card, format_count};
+use crate::theme::card;
 
 /// Shows the statistics of the bag.
 pub fn show(ui: &mut Ui, stats: &BagStats, topics: &[Topic]) {
@@ -32,55 +33,4 @@ pub fn show(ui: &mut Ui, stats: &BagStats, topics: &[Topic]) {
             }
         });
     });
-}
-
-fn format_storage(storage: &StorageType) -> &'static str {
-    match storage {
-        StorageType::Sqlite3 => "SQLite3 (.db3)",
-        StorageType::Mcap => "MCAP",
-    }
-}
-
-/// Formats the size in GiB with the appropriate unit.
-fn format_size(gib: f64) -> String {
-    let mib = gib * 1024.0;
-    if gib >= 1.0 {
-        format!("{gib:.2} GiB")
-    } else if mib >= 1.0 {
-        format!("{mib:.1} MiB")
-    } else {
-        format!("{:.1} KiB", mib * 1024.0)
-    }
-}
-
-fn format_duration(sec: f64) -> String {
-    let total = sec as u64;
-    let (hours, minutes) = (total / 3600, total / 60 % 60);
-    let seconds = sec % 60.0;
-    if hours > 0 {
-        format!("{hours}h {minutes:02}m {:02}s", seconds as u64)
-    } else if minutes > 0 {
-        format!("{minutes}m {:02}s", seconds as u64)
-    } else {
-        format!("{seconds:.2} s")
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_format_size() {
-        assert_eq!(format_size(2.5), "2.50 GiB");
-        assert_eq!(format_size(0.5), "512.0 MiB");
-        assert_eq!(format_size(1.0 / 1024.0 / 1024.0), "1.0 KiB");
-    }
-
-    #[test]
-    fn test_format_duration() {
-        assert_eq!(format_duration(3.456), "3.46 s");
-        assert_eq!(format_duration(71.13), "1m 11s");
-        assert_eq!(format_duration(3725.0), "1h 02m 05s");
-    }
 }

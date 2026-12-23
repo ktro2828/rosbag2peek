@@ -1,10 +1,9 @@
 use egui::{Button, Label, RichText, TextFormat, TextStyle, Ui, text::LayoutJob};
 use egui_plot::{Line, Plot, PlotPoint, PlotPoints, VLine};
 
-use crate::{
-    theme::{MAX_SERIES, series_color},
-    worker::SeriesKey,
-};
+use rospeek_app::worker::SeriesKey;
+
+use crate::theme::{MAX_SERIES, series_color};
 
 struct Series {
     key: SeriesKey,

@@ -1,23 +1,27 @@
-use std::{marker::PhantomData, path::PathBuf};
+use std::{marker::PhantomData, path::PathBuf, sync::Arc};
 
 use egui::{
     Align, Align2, CentralPanel, Color32, Context, Frame, Id, Key, LayerId, Layout, Margin, Order,
     RichText, SidePanel, TextStyle, TextureHandle, TopBottomPanel, Ui,
 };
 use rfd::FileDialog;
+use rospeek_app::{
+    backend::Backend,
+    selection::Selection,
+    topics::TopicTree,
+    worker::{Event, SeriesKey, Worker},
+};
 use rospeek_core::{BagStats, ExportFormat, Topic};
 
 use crate::{
-    backend::Backend,
     panels::{
-        messages::{self, Action, Selection, ViewMode, ViewOptions},
+        messages::{self, Action, ViewMode, ViewOptions},
         overview,
         plot::{PlotPanel, to_relative_sec},
         timeline::{TimelineAction, TimelinePanel},
-        topics::{self, TopicTree},
+        topics,
     },
     theme,
-    worker::{Event, SeriesKey, Worker},
 };
 
 const DEFAULT_PAGE_SIZE: usize = 100;
@@ -88,7 +92,11 @@ impl<B: Backend + 'static> App<B> {
 
     /// Opens a bag file in the background. The current one is closed.
     pub fn open(&mut self, ctx: &Context, path: PathBuf) {
-        self.worker = Some(Worker::open::<B>(ctx, path.clone()));
+        let repaint = ctx.clone();
+        self.worker = Some(Worker::open::<B>(
+            path.clone(),
+            Arc::new(move || repaint.request_repaint()),
+        ));
         self.opening = Some(path);
         self.bag = None;
         self.selection = None;
@@ -113,7 +121,7 @@ impl<B: Backend + 'static> App<B> {
         if let (Some(bag), Some(worker)) = (&self.bag, &self.worker) {
             let mut selection = Selection::new(index, bag.topics[index].clone(), self.page_size);
             if self.view_options.follow
-                && let Some(current) = self.timeline.current_offset(&selection.topic.name)
+                && let Some(current) = self.timeline.playback.current_offset(&selection.topic.name)
             {
                 selection.request.offset = current / self.page_size * self.page_size;
             }
@@ -139,11 +147,11 @@ impl<B: Backend + 'static> App<B> {
 
     /// Requests the page including the message at the cursor if it is followed.
     fn follow_cursor(&mut self) {
-        self.view_options.can_follow = self.timeline.cursor_ns().is_some();
+        self.view_options.can_follow = self.timeline.playback.cursor_ns().is_some();
         let Some(selection) = &mut self.selection else {
             return;
         };
-        selection.current = self.timeline.current_offset(&selection.topic.name);
+        selection.current = self.timeline.playback.current_offset(&selection.topic.name);
         if self.view_options.follow
             && let Some(offset) = selection.offset_to_follow()
         {
@@ -152,7 +160,7 @@ impl<B: Backend + 'static> App<B> {
         }
     }
 
-    fn export(&mut self, ctx: &Context, format: ExportFormat) {
+    fn export(&mut self, format: ExportFormat) {
         let (Some(selection), Some(worker)) = (&self.selection, &self.worker) else {
             return;
         };
@@ -162,12 +170,12 @@ impl<B: Backend + 'static> App<B> {
             .set_file_name(format.file_name(&topic))
             .save_file()
         {
-            worker.export::<B>(ctx, topic, format, path);
+            worker.export::<B>(topic, format, path);
             self.exporting += 1;
         }
     }
 
-    fn add_plot(&mut self, ctx: &Context, path: String) {
+    fn add_plot(&mut self, path: String) {
         let (Some(selection), Some(worker)) = (&self.selection, &self.worker) else {
             return;
         };
@@ -176,19 +184,19 @@ impl<B: Backend + 'static> App<B> {
             path,
         };
         match self.plot.add(key.clone()) {
-            Ok(true) => worker.load_series::<B>(ctx, key),
+            Ok(true) => worker.load_series::<B>(key),
             Ok(false) => {}
             Err(e) => self.notice = Some(Notice::Error(e)),
         }
     }
 
-    fn handle_events(&mut self, ctx: &Context) {
+    fn handle_events(&mut self) {
         while let Some(event) = self.worker.as_ref().and_then(Worker::poll) {
             match event {
                 Event::Opened { stats, topics } => {
                     self.opening = None;
                     if let Some(worker) = &self.worker {
-                        worker.load_timeline::<B>(ctx);
+                        worker.load_timeline::<B>();
                     }
                     self.bag = Some(Bag {
                         stats,
@@ -216,7 +224,7 @@ impl<B: Backend + 'static> App<B> {
                         self.plot.set_values(&key, values, bag.stats.start_ns);
                     }
                 }
-                Event::Timeline(timeline) => self.timeline.set_timeline(timeline),
+                Event::Timeline(timeline) => self.timeline.playback.set_timeline(timeline),
                 Event::Exported(result) => {
                     self.exporting -= 1;
                     self.notice = Some(match result {
@@ -254,7 +262,7 @@ impl<B: Backend + 'static> App<B> {
 
     /// Shows the whole UI.
     pub fn ui(&mut self, ctx: &Context) {
-        self.handle_events(ctx);
+        self.handle_events();
         self.handle_inputs(ctx);
 
         TopBottomPanel::top("top")
@@ -302,6 +310,7 @@ impl<B: Backend + 'static> App<B> {
             let start_ns = bag.stats.start_ns;
             let cursor = self
                 .timeline
+                .playback
                 .cursor_ns()
                 .map(|ns| to_relative_sec(ns, start_ns));
             let clicked = TopBottomPanel::bottom("plot")
@@ -311,8 +320,10 @@ impl<B: Backend + 'static> App<B> {
                 .show(ctx, |ui| self.plot.show(ui, cursor))
                 .inner;
             if let Some(sec) = clicked {
-                self.timeline.seek(start_ns + (sec.max(0.0) * 1e9) as u64);
-                self.view_options.follow = self.timeline.cursor_ns().is_some();
+                self.timeline
+                    .playback
+                    .seek(start_ns + (sec.max(0.0) * 1e9) as u64);
+                self.view_options.follow = self.timeline.playback.cursor_ns().is_some();
             }
         }
         self.follow_cursor();
@@ -364,8 +375,8 @@ impl<B: Backend + 'static> App<B> {
         if let Some(selection) = &mut self.selection {
             match messages::show(ui, selection, &mut self.view_options) {
                 Some(Action::LoadPage { offset, limit }) => self.browse_page(offset, limit),
-                Some(Action::Export(format)) => self.export(ui.ctx(), format),
-                Some(Action::Plot(path)) => self.add_plot(ui.ctx(), path),
+                Some(Action::Export(format)) => self.export(format),
+                Some(Action::Plot(path)) => self.add_plot(path),
                 None => {}
             }
         } else if self.bag.is_some() {

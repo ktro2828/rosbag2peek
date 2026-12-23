@@ -65,6 +65,7 @@ pub(crate) enum Command {
     },
 
     /// Spawn GUI application
+    #[cfg(feature = "gui")]
     App {
         #[arg(
             value_name = "BAGFILE",
