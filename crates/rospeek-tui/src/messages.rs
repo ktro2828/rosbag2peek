@@ -60,12 +60,20 @@ pub struct MessageRow {
     pub content: RowContent,
 }
 
+/// Key of [`MessageList::toggled`] for the message at the cursor of the timeline. It is common to
+/// all messages, so that branches are kept during the playback.
+const CURRENT: usize = usize::MAX;
+
 /// List of messages of the selected topic, where opened ones are followed by their contents.
 pub struct MessageList {
     pub selection: Selection,
     pub mode: ViewMode,
     /// Text to search for fields.
     pub query: String,
+    /// Whether to show only the message at the cursor of the timeline.
+    pub follow: bool,
+    /// Offset of the message shown while following.
+    current: Option<usize>,
     /// Offsets of opened messages.
     opened: HashSet<usize>,
     /// Branches opened or closed by the user, with the offset of the message and whether it was
@@ -81,6 +89,8 @@ impl MessageList {
             selection,
             mode,
             query,
+            follow: false,
+            current: None,
             opened: HashSet::new(),
             toggled: HashSet::new(),
             rows: Vec::new(),
@@ -90,8 +100,32 @@ impl MessageList {
 
     pub fn set_page(&mut self, page: Page) {
         self.selection.set_page(page);
-        self.cursor = ListCursor::default();
+        if !self.follow {
+            self.cursor = ListCursor::default();
+        }
         self.rebuild();
+    }
+
+    /// Updates rows if the message at the cursor of the timeline is followed and changed.
+    pub fn update_follow(&mut self, follow: bool) {
+        let current = self.selection.current;
+        if follow {
+            if !self.follow || self.current != current {
+                self.follow = true;
+                self.current = current;
+                self.rebuild();
+            }
+        } else if self.follow {
+            // go back to the list at the same message
+            let message = self.rows.first().map_or(0, |row| row.message);
+            self.follow = false;
+            self.rebuild();
+            self.cursor.index = self
+                .rows
+                .iter()
+                .position(|row| row.message == message)
+                .unwrap_or_default();
+        }
     }
 
     pub fn set_query(&mut self, query: String) {
@@ -113,8 +147,14 @@ impl MessageList {
         let Some(row) = self.rows.get(self.cursor.index) else {
             return;
         };
-        let offset = self.offset() + row.message;
+        let offset = if self.follow {
+            CURRENT
+        } else {
+            self.offset() + row.message
+        };
         match &row.content {
+            // it is always open
+            RowContent::Message { .. } if self.follow => return,
             RowContent::Message { .. } => {
                 if !self.opened.remove(&offset) {
                     self.opened.insert(offset);
@@ -148,7 +188,8 @@ impl MessageList {
         let Some(row) = self.current() else {
             return false;
         };
-        if row.open {
+        let is_fixed = self.follow && matches!(row.content, RowContent::Message { .. });
+        if row.open && !is_fixed {
             self.toggle();
             return true;
         }
@@ -184,6 +225,11 @@ impl MessageList {
         } else {
             Some(to_text(value))
         }
+    }
+
+    /// Returns whether there is no message at the cursor of the timeline.
+    pub fn is_before_first(&self) -> bool {
+        self.follow && self.current.is_none()
     }
 
     /// Returns the path of the field at the cursor if it can be plotted.
@@ -243,9 +289,23 @@ impl MessageList {
             return;
         };
 
-        for (index, message) in messages.iter().enumerate() {
+        let shown = match (self.follow, self.current) {
+            (false, _) => 0..messages.len(),
+            (true, None) => 0..0,
+            // the nearest one is shown while the page is loading
+            (true, Some(current)) => {
+                let index = current
+                    .saturating_sub(page.request.offset)
+                    .min(messages.len().saturating_sub(1));
+                // others will not be shown again soon
+                self.selection.decoded.keep_only(index);
+                index..(index + 1).min(messages.len())
+            }
+        };
+        for index in shown {
+            let message = &messages[index];
             let offset = page.request.offset + index;
-            let open = self.opened.contains(&offset);
+            let open = self.follow || self.opened.contains(&offset);
             self.rows.push(MessageRow {
                 message: index,
                 depth: 0,
@@ -282,7 +342,7 @@ impl MessageList {
                 Ok(decoded) => TreeBuilder {
                     rows: &mut self.rows,
                     message: index,
-                    offset,
+                    offset: if self.follow { CURRENT } else { offset },
                     toggled: &self.toggled,
                 }
                 .add_children(&decoded.value, "", 1, &query),

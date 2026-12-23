@@ -9,19 +9,22 @@ use ratatui::{
 use rospeek_app::{
     backend::Backend,
     format::{format_count, format_duration, format_size, format_storage},
-    series::MAX_SERIES,
+    series::{MAX_SERIES, to_relative_sec},
+    timeline::{Histogram, Playback},
 };
 
 use crate::{
     app::{App, Focus, Prompt, Status},
     list::ListCursor,
     messages::{MessageList, MessageRow, RowContent, ValueKind, ViewMode},
-    plot::{PlotView, format_tick, sample, value_bounds},
+    plot::{PlotView, format_tick, format_value, sample, value_at, value_bounds},
     topics::{TopicList, TopicRow},
 };
 
 // colors of the terminal are used, so that they are readable in any theme
 const ACCENT: Color = Color::Magenta;
+/// Maximum number of lanes when all topics are shown.
+const MAX_LANES: usize = 8;
 const SERIES_COLORS: [Color; MAX_SERIES] = [
     Color::Cyan,
     Color::Yellow,
@@ -33,31 +36,35 @@ const SERIES_COLORS: [Color; MAX_SERIES] = [
     Color::LightYellow,
 ];
 
-const KEYS: [(&str, &str); 18] = [
+const KEYS: [(&str, &str); 20] = [
     ("Tab", "Switch topics, messages and plots"),
     ("↑ ↓, j k", "Move the cursor"),
-    ("PgUp PgDn", "Scroll by a screen"),
-    ("g G, Home End", "Go to the top or the bottom"),
-    ("Enter, Space", "Select a topic, open or close"),
+    ("PgUp PgDn, g G", "Scroll, or go to the top or the bottom"),
+    ("Enter", "Select a topic, open or close"),
     ("→ ←, l h", "Open, close or go to the outer"),
     ("n p", "Next or previous page of messages"),
-    ("/", "Filter topics, or search fields"),
-    ("Esc", "Clear the filter or the search"),
+    ("/, Esc", "Filter topics or search fields, clear it"),
     ("v", "Switch tree, JSON and bytes"),
     ("y", "Copy the value or the message"),
     ("e", "Export messages as JSON or CSV"),
     ("a", "Plot the field at the cursor"),
-    ("+ -, ← →", "Zoom or move the plot"),
-    ("0, Esc", "Show the whole plot"),
+    ("+ -, ← →, 0", "Zoom, move or fit the plot"),
     ("d", "Remove the selected field from the plot"),
-    ("?", "Show this help"),
-    ("q, Ctrl+C", "Quit"),
+    ("Space", "Play or pause"),
+    (", . < >", "Seek by 1 or 10 seconds"),
+    ("[ ]", "Previous or next message of the topic"),
+    ("s S", "Play faster or slower"),
+    ("f", "Follow the timeline, or show the list"),
+    ("t", "Show the timeline of all topics"),
+    ("?, q", "Show this help, quit"),
 ];
 
 pub fn draw<B: Backend>(app: &mut App<B>, frame: &mut Frame) {
-    let [header, body, footer] = Layout::vertical([
+    let lanes = to_lanes(app);
+    let [header, body, timeline, footer] = Layout::vertical([
         Constraint::Length(2),
         Constraint::Min(3),
+        Constraint::Length(1 + lanes.len() as u16),
         Constraint::Length(1),
     ])
     .areas(frame.area());
@@ -96,8 +103,18 @@ pub fn draw<B: Backend>(app: &mut App<B>, frame: &mut Frame) {
     }
 
     if !app.plot.series.is_empty() {
-        draw_plot(&app.plot, app.focus == Focus::Plot, width, frame, plot);
+        let cursor = app.playback.cursor_ns().zip(app.stats.as_ref());
+        let cursor = cursor.map(|(cursor, stats)| to_relative_sec(cursor, stats.start_ns));
+        draw_plot(
+            &app.plot,
+            cursor,
+            app.focus == Focus::Plot,
+            width,
+            frame,
+            plot,
+        );
     }
+    draw_timeline(&app.playback, &app.topics, &lanes, width, frame, timeline);
 
     draw_footer(app, frame, footer);
     if app.show_help {
@@ -212,6 +229,9 @@ fn draw_messages(list: &mut MessageList, focused: bool, frame: &mut Frame, area:
         format_count((request.offset + request.limit).min(total) as u64),
         format_count(total as u64),
     );
+    if list.follow {
+        position = format!(" Follow ·{position}");
+    }
     if selection.is_loading() {
         position = format!(" Loading...{position}");
     }
@@ -222,6 +242,7 @@ fn draw_messages(list: &mut MessageList, focused: bool, frame: &mut Frame, area:
     let note = match selection.page.as_ref().map(|page| &page.messages) {
         Some(Err(e)) => Some(Span::raw(e.clone()).red()),
         Some(Ok(messages)) if messages.is_empty() => Some("No messages.".dim()),
+        _ if list.is_before_first() => Some("No message has been recorded yet at this time.".dim()),
         _ => None,
     };
     if let Some(note) = note {
@@ -317,7 +338,14 @@ fn draw_rows<'a>(
 }
 
 /// Draws the list of series with the width at the left, and the chart of them.
-fn draw_plot(view: &PlotView, focused: bool, width: u16, frame: &mut Frame, area: Rect) {
+fn draw_plot(
+    view: &PlotView,
+    cursor_sec: Option<f64>,
+    focused: bool,
+    width: u16,
+    frame: &mut Frame,
+    area: Rect,
+) {
     let block = to_block(" Plot ".into(), focused);
     let inner = block.inner(area);
     frame.render_widget(block, area);
@@ -334,7 +362,11 @@ fn draw_plot(view: &PlotView, focused: bool, width: u16, frame: &mut Frame, area
             let state = match &series.points {
                 None => " Loading...".dim(),
                 Some(Ok(points)) if points.is_empty() => " No values".dim(),
-                Some(Ok(_)) => "".into(),
+                Some(Ok(points)) => cursor_sec
+                    .and_then(|cursor| value_at(points, cursor))
+                    .map_or("".into(), |value| {
+                        format!("  {}", format_value(value)).bold()
+                    }),
                 Some(Err(e)) => format!(" {e}").red(),
             };
             let line = Line::from(vec![
@@ -364,19 +396,26 @@ fn draw_plot(view: &PlotView, focused: bool, width: u16, frame: &mut Frame, area
         })
         .collect();
     let bounds = value_bounds(&samples, range);
-    let datasets = view
-        .series
-        .0
-        .iter()
-        .zip(&samples)
-        .map(|(series, samples)| {
-            Dataset::default()
-                .marker(Marker::Braille)
-                .graph_type(GraphType::Line)
-                .style(Style::new().fg(SERIES_COLORS[series.slot]))
-                .data(samples)
-        })
+    let cursor_line: Vec<_> = cursor_sec
+        .filter(|cursor| (range[0]..=range[1]).contains(cursor))
+        .map(|cursor| bounds.map(|value| (cursor, value)))
+        .into_iter()
+        .flatten()
         .collect();
+    let to_dataset = |points, style| {
+        Dataset::default()
+            .marker(Marker::Braille)
+            .graph_type(GraphType::Line)
+            .style(style)
+            .data(points)
+    };
+    // lines are drawn over the cursor
+    let mut datasets = vec![to_dataset(&cursor_line, Style::new().fg(Color::DarkGray))];
+    datasets.extend(
+        view.series.0.iter().zip(&samples).map(|(series, samples)| {
+            to_dataset(samples, Style::new().fg(SERIES_COLORS[series.slot]))
+        }),
+    );
     let to_axis = |[start, end]: [f64; 2], unit: &str| {
         let labels = [start, (start + end) / 2.0, end]
             .map(|value| format!("{}{unit}", format_tick(value, end - start)));
@@ -389,6 +428,121 @@ fn draw_plot(view: &PlotView, focused: bool, width: u16, frame: &mut Frame, area
         .x_axis(to_axis(range, " s"))
         .y_axis(to_axis(bounds, ""));
     frame.render_widget(chart, right);
+}
+
+/// Lane of the timeline, which is the index of the topic or the whole bag.
+type Lane = Option<usize>;
+
+/// Returns lanes to show, which are the bag, the selected topic, and those near the cursor of the
+/// list of topics if all of them are shown.
+fn to_lanes<B: Backend>(app: &App<B>) -> Vec<Lane> {
+    if app.playback.loaded().is_none() {
+        return Vec::new();
+    }
+    let selected = app
+        .messages
+        .as_ref()
+        .map(|messages| messages.selection.index);
+    let mut lanes = vec![None];
+    lanes.extend(selected.map(Some));
+    if app.show_all_lanes {
+        let topics = app.topics.matched_topics();
+        let cursor = app.topics.topic_at_cursor();
+        let position = topics
+            .iter()
+            .position(|topic| Some(*topic) == cursor)
+            .unwrap_or_default();
+        let start = position
+            .saturating_sub(MAX_LANES / 2)
+            .min(topics.len().saturating_sub(MAX_LANES));
+        lanes.extend(topics.into_iter().skip(start).take(MAX_LANES).map(Some));
+    }
+    lanes
+}
+
+fn draw_timeline(
+    playback: &Playback,
+    topics: &TopicList,
+    lanes: &[Lane],
+    width: u16,
+    frame: &mut Frame,
+    area: Rect,
+) {
+    let state = match &playback.timeline {
+        None => vec![" Loading the timeline...".dim()],
+        Some(Err(e)) => vec![format!(" {e}").red()],
+        Some(Ok(timeline)) => {
+            let to_sec = |ns: u64| (ns - timeline.start_ns) as f64 / 1e9;
+            let cursor = playback.cursor_ns().unwrap_or(timeline.start_ns);
+            let icon = if playback.playing { " ▶ " } else { " ⏸ " };
+            vec![
+                icon.fg(ACCENT),
+                format!("{:.3} / {:.3} s", to_sec(cursor), to_sec(timeline.end_ns)).bold(),
+                format!("  ×{}  Space: play or pause", playback.speed).dim(),
+            ]
+        }
+    };
+    let rows = area.rows().collect::<Vec<_>>();
+    if let Some(row) = rows.first() {
+        frame.render_widget(Line::from(state), *row);
+    }
+    let Some(timeline) = playback.loaded() else {
+        return;
+    };
+
+    for (lane, row) in lanes.iter().zip(rows.iter().skip(1)) {
+        let [label_area, track] =
+            Layout::horizontal([Constraint::Length(width), Constraint::Min(0)])
+                .spacing(1)
+                .areas(*row);
+        let (name, histogram) = match lane {
+            None => ("Bag", Some(&timeline.total)),
+            Some(index) => {
+                let name = topics.topics[*index].name.as_str();
+                (name, timeline.lanes.get(name).map(|lane| &lane.histogram))
+            }
+        };
+        // the end of the name is more important than the namespace
+        let hidden = name.chars().count().saturating_sub(width as usize);
+        let label: String = name.chars().skip(hidden).collect();
+        frame.render_widget(Line::from(label).dim().right_aligned(), label_area);
+
+        let cursor = playback.cursor_ns().unwrap_or(timeline.start_ns) - timeline.start_ns;
+        let duration = timeline.end_ns.saturating_sub(timeline.start_ns).max(1);
+        let ratio = cursor as f64 / duration as f64;
+        let cursor = (ratio * f64::from(track.width.saturating_sub(1))).round() as usize;
+        let columns = histogram.map_or(Vec::new(), |histogram| {
+            to_columns(histogram, track.width as usize)
+        });
+        let track_line: Vec<_> = (0..track.width as usize)
+            .map(|x| {
+                let symbol = columns.get(x).copied().unwrap_or(" ");
+                if x == cursor {
+                    // keep the cursor visible on both blank and full columns
+                    "┃".bold().reversed()
+                } else {
+                    symbol.fg(ACCENT)
+                }
+            })
+            .collect();
+        frame.render_widget(Line::from(track_line), track);
+    }
+}
+
+/// Returns bars of the histogram resized to the width.
+fn to_columns(histogram: &Histogram, width: usize) -> Vec<&'static str> {
+    const BARS: [&str; 9] = [" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"];
+    let len = histogram.bins.len();
+    (0..width)
+        .map(|x| {
+            let start = x * len / width;
+            let end = ((x + 1) * len / width).max(start + 1);
+            let count = histogram.bins[start..end].iter().max().copied();
+            // a single message is visible
+            let level = u64::from(count.unwrap_or_default()) * 8;
+            BARS[level.div_ceil(u64::from(histogram.max.max(1))) as usize]
+        })
+        .collect()
 }
 
 fn draw_footer<B: Backend>(app: &App<B>, frame: &mut Frame, area: Rect) {
@@ -423,7 +577,7 @@ fn draw_footer<B: Backend>(app: &App<B>, frame: &mut Frame, area: Rect) {
         (None, Some(Status::Info(text))) => Line::from(format!(" {text}")).green(),
         (None, None) if app.exporting > 0 => Line::from(" Exporting...").green(),
         (None, None) => Line::from(
-            " ? help · Tab switch · Enter open · / search · n/p page · a plot · e export · q quit",
+            " ? help · Tab switch · Enter open · / search · a plot · Space play · e export · q quit",
         )
         .dim(),
     };
@@ -432,7 +586,7 @@ fn draw_footer<B: Backend>(app: &App<B>, frame: &mut Frame, area: Rect) {
 
 fn draw_help(frame: &mut Frame) {
     let area = frame.area().centered(
-        Constraint::Length(56),
+        Constraint::Length(60),
         Constraint::Length(KEYS.len() as u16 + 2),
     );
     let lines: Vec<_> = KEYS

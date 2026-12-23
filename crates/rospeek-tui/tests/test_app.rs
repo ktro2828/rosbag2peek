@@ -75,7 +75,7 @@ impl Backend for FakeBackend {
             .skip(offset.unwrap_or(0))
             .take(limit)
             .map(|i| RawMessage {
-                timestamp: i as u64,
+                timestamp: i as u64 * 4_000_000,
                 topic_id: 0,
                 data: to_data(i as u8),
             })
@@ -93,7 +93,12 @@ impl Backend for FakeBackend {
     }
 
     fn timestamps(&self) -> RosPeekResult<HashMap<String, Vec<u64>>> {
-        Ok(HashMap::new())
+        // `/bar` is recorded only in the first half
+        let to_timestamps = |count| (0..count).map(|i| i as u64 * 4_000_000).collect();
+        Ok(HashMap::from([
+            ("/foo/data".to_string(), to_timestamps(COUNT)),
+            ("/bar".to_string(), to_timestamps(COUNT / 2)),
+        ]))
     }
 }
 
@@ -123,12 +128,22 @@ impl Harness {
         }
     }
 
-    /// Waits for a result of the worker.
-    fn wait(&mut self) {
-        self.notified
-            .recv_timeout(Duration::from_secs(5))
-            .expect("the worker does not respond");
-        self.app.handle_events();
+    /// Waits for results of the worker until the text is shown.
+    ///
+    /// Notifications are not counted, because a call can handle more than one result.
+    #[track_caller]
+    fn wait_for(&mut self, text: &str) {
+        while !self.screen().contains(text) {
+            if self.notified.recv_timeout(Duration::from_secs(5)).is_err() {
+                self.assert_shown(text);
+            }
+            self.app.handle_events();
+        }
+    }
+
+    /// Waits for the topics and the timeline.
+    fn wait_opened(&mut self) {
+        self.wait_for("/ 1.000 s");
     }
 
     fn press(&mut self, code: KeyCode) {
@@ -159,12 +174,12 @@ impl Harness {
     /// Opens the bag and selects `/foo/data`.
     fn open_messages() -> Self {
         let mut harness = Self::open("test.mcap");
-        harness.wait();
+        harness.wait_opened();
         harness.assert_shown("▸ foo/");
         harness.press(KeyCode::Enter);
         harness.press(KeyCode::Down);
         harness.press(KeyCode::Enter);
-        harness.wait();
+        harness.wait_for("▸ #0 ");
         harness
     }
 }
@@ -195,9 +210,7 @@ fn test_browse_messages() {
     harness.press(KeyCode::Char('n'));
     harness.press(KeyCode::Char('n'));
     harness.press(KeyCode::Char('n'));
-    while !harness.screen().contains("#200 ") {
-        harness.wait();
-    }
+    harness.wait_for("#200 ");
     harness.assert_shown("201 - 250 / 250");
 }
 
@@ -214,7 +227,7 @@ fn test_view_modes() {
 #[test]
 fn test_search() {
     let mut harness = Harness::open("test.mcap");
-    harness.wait();
+    harness.wait_opened();
 
     // the keys are not regarded as shortcuts
     harness.press(KeyCode::Char('/'));
@@ -226,7 +239,7 @@ fn test_search() {
     harness.assert_not_shown("foo/");
 
     harness.press(KeyCode::Enter);
-    harness.wait();
+    harness.wait_for("▸ #0 ");
     harness.press(KeyCode::Enter);
     harness.press(KeyCode::Char('/'));
     harness.type_text("array[1]");
@@ -267,7 +280,7 @@ fn test_filter_while_opening() {
     let mut harness = Harness::open("test.mcap");
     harness.press(KeyCode::Char('/'));
     harness.type_text("bar");
-    harness.wait();
+    harness.wait_for("2 topics");
     harness.assert_shown("Filter topics: bar");
     harness.assert_not_shown("foo/");
 }
@@ -297,8 +310,7 @@ fn test_export() {
     harness.press(KeyCode::Char('q'));
     harness.assert_shown("Still exporting");
     assert!(!harness.app.should_quit());
-    harness.wait();
-    harness.assert_shown("Exported to");
+    harness.wait_for("Exported to");
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "/foo/data");
 
     // the existing file is overwritten only after confirming
@@ -307,7 +319,7 @@ fn test_export() {
     harness.assert_shown("Press Enter again to overwrite");
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "old");
     harness.press(KeyCode::Enter);
-    harness.wait();
+    harness.wait_for("Exported to");
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "/foo/data");
 
     std::fs::remove_dir_all(&dir).unwrap();
@@ -316,7 +328,7 @@ fn test_export() {
 #[test]
 fn test_open_broken_bag() {
     let mut harness = Harness::open("broken.mcap");
-    harness.wait();
+    harness.wait_for("Failed to open");
     harness.press(KeyCode::Down);
     harness.assert_shown("Failed to open broken.mcap: broken bag");
     harness.press(KeyCode::Char('?'));
@@ -337,8 +349,7 @@ fn test_plot() {
     (0..3).for_each(|_| harness.press(KeyCode::Down));
     harness.press(KeyCode::Char('a'));
     harness.assert_shown("● value Loading...  /foo/data");
-    harness.wait();
-    harness.assert_shown("● value  /foo/data");
+    harness.wait_for("● value  0  /foo/data");
     harness.assert_shown("0.996 s");
 
     // zoom in to the center
@@ -349,6 +360,61 @@ fn test_plot() {
     harness.press(KeyCode::Char('0'));
     harness.assert_shown("0.996 s");
 
+    // the value at the cursor of the timeline
+    harness.press(KeyCode::Char('>'));
+    harness.assert_shown("● value  249  /foo/data");
+
     harness.press(KeyCode::Char('d'));
     harness.assert_not_shown("●");
+}
+
+#[test]
+fn test_playback() {
+    let mut harness = Harness::open_messages();
+    harness.press(KeyCode::Char(' '));
+    assert!(harness.app.is_playing());
+    harness.app.tick(Duration::from_millis(100));
+    harness.assert_shown("0.100 / 1.000 s");
+    harness.assert_shown("#25 ");
+    harness.assert_not_shown("#24 ");
+
+    // opened branches are kept
+    harness.press(KeyCode::Down);
+    harness.press(KeyCode::Enter);
+    harness.assert_shown("[1]  8");
+    harness.app.tick(Duration::from_millis(100));
+    harness.assert_shown("#50 ");
+    harness.assert_shown("[1]  8");
+
+    // stops at the end
+    harness.app.tick(Duration::from_secs(2));
+    assert!(!harness.app.is_playing());
+    harness.assert_shown("1.000 / 1.000 s");
+    harness.wait_for("#249 ");
+
+    // paging goes back to the list
+    harness.press(KeyCode::Char('p'));
+    harness.wait_for("▸ #130 ");
+}
+
+#[test]
+fn test_seek() {
+    let mut harness = Harness::open_messages();
+    harness.press(KeyCode::Char(']'));
+    harness.press(KeyCode::Char(']'));
+    harness.assert_shown("0.008 / 1.000 s");
+    harness.assert_shown("#2 ");
+    harness.press(KeyCode::Char('['));
+    harness.assert_shown("▾ #1 ");
+
+    // the list is shown at the same message
+    harness.press(KeyCode::Char('f'));
+    harness.assert_shown("▸ #0 ");
+    harness.assert_shown("▸ #1 ");
+
+    harness.press(KeyCode::Char('.'));
+    harness.assert_shown("1.000 / 1.000 s");
+    harness.assert_not_shown("/bar ");
+    harness.press(KeyCode::Char('t'));
+    harness.assert_shown("/bar ");
 }

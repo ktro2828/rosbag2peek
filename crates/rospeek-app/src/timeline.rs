@@ -72,6 +72,18 @@ impl Timeline {
         let count = messages.partition_point(|(time, _)| *time <= time_ns);
         Some(messages[count.checked_sub(1)?].1)
     }
+
+    /// Returns the time of the message next to the one at the time, or of the previous one.
+    fn neighbor_time(&self, topic: &str, time_ns: u64, forward: bool) -> Option<u64> {
+        let messages = &self.lanes.get(topic)?.messages;
+        let next = messages.partition_point(|(time, _)| *time <= time_ns);
+        if forward {
+            return Some(messages.get(next)?.0);
+        }
+        let current = messages[next.checked_sub(1)?].0;
+        let first = messages.partition_point(|(time, _)| *time < current);
+        Some(messages[first.checked_sub(1)?].0)
+    }
 }
 
 /// Returns the division including the time. Messages can be published before the start of the
@@ -128,6 +140,26 @@ impl Playback {
         }
     }
 
+    /// Moves the cursor by the seconds, which are negative to go back.
+    pub fn seek_by(&mut self, sec: f64) {
+        let amount = (sec.abs() * 1e9) as u64;
+        self.seek(if sec < 0.0 {
+            self.cursor_ns.saturating_sub(amount)
+        } else {
+            self.cursor_ns.saturating_add(amount)
+        });
+    }
+
+    /// Moves the cursor to the next or the previous message of the topic if it exists.
+    pub fn step(&mut self, topic: &str, forward: bool) {
+        let time = self
+            .loaded()
+            .and_then(|timeline| timeline.neighbor_time(topic, self.cursor_ns, forward));
+        if let Some(time) = time {
+            self.seek(time);
+        }
+    }
+
     /// Returns the timeline if it is available.
     pub fn loaded(&self) -> Option<&Timeline> {
         self.timeline.as_ref()?.as_ref().ok()
@@ -181,6 +213,23 @@ mod tests {
         playback.seek(u64::MAX);
         assert_eq!(playback.current_offset("/foo"), Some(1));
         assert_eq!(playback.cursor_ns(), Some(1_000_000_100));
+    }
+
+    #[test]
+    fn test_step() {
+        let mut playback = playback();
+        playback.step("/foo", false);
+        assert_eq!(playback.cursor_ns(), Some(100));
+        for time in [200, 300, 300] {
+            playback.step("/foo", true);
+            assert_eq!(playback.cursor_ns(), Some(time));
+        }
+        // go back from the message at the cursor
+        playback.seek_by(1e-6);
+        playback.step("/foo", false);
+        assert_eq!(playback.cursor_ns(), Some(200));
+        playback.seek_by(-1.0);
+        assert_eq!(playback.cursor_ns(), Some(100));
     }
 
     #[test]
