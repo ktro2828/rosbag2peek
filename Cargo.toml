@@ -7,4 +7,5 @@ members = [
     "crates/rospeek-db3",
     "crates/rospeek-gui",
     "crates/rospeek-mcap",
+    "crates/rospeek-tui",
 ]

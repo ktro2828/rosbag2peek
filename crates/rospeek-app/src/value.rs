@@ -42,6 +42,15 @@ pub fn join(path: &str, key: &str) -> String {
     }
 }
 
+/// Returns the value at the path, such as `pose.position.x` or `status[0].level`.
+pub fn get<'a>(value: &'a Value, path: &str) -> Option<&'a Value> {
+    if path.is_empty() {
+        return Some(value);
+    }
+    let pointer = path.replace(['.', '['], "/").replace(']', "");
+    value.pointer(&format!("/{pointer}"))
+}
+
 /// Returns the size of ranges to divide a long array into at most [`MAX_ELEMENTS`] ranges.
 pub fn range_size(length: usize) -> usize {
     let mut size = MAX_ELEMENTS;
@@ -95,6 +104,15 @@ mod tests {
         assert!(matches(&value, "", "position.x"));
         assert!(matches(&value, "", "status[0].name"));
         assert!(!matches(&value, "", "velocity"));
+    }
+
+    #[test]
+    fn test_get() {
+        let value = json!({"status": [{"level": 1}, {"level": 2}]});
+
+        assert_eq!(get(&value, "status[1].level"), Some(&json!(2)));
+        assert_eq!(get(&value, ""), Some(&value));
+        assert_eq!(get(&value, "status[2]"), None);
     }
 
     #[test]

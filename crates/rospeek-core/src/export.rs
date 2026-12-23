@@ -22,6 +22,14 @@ impl ExportFormat {
         }
     }
 
+    /// Returns the format for the extension of the path, or `None` if it is unsupported.
+    pub fn from_path(path: &Path) -> Option<Self> {
+        let extension = path.extension()?.to_str()?;
+        [Self::Json, Self::Csv]
+            .into_iter()
+            .find(|format| extension.eq_ignore_ascii_case(format.extension()))
+    }
+
     /// Returns the default file name for a topic, such as `foo.bar.json` for `/foo/bar`.
     ///
     /// # Examples

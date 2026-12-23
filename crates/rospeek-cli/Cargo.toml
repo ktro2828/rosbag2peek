@@ -11,6 +11,7 @@ gui = ["dep:rospeek-gui"]
 clap = { version = "4.5.42", features = ["derive"] }
 rospeek-app = { version = "0.1.0", path = "../rospeek-app" }
 rospeek-core = { version = "0.1.0", path = "../rospeek-core" }
+rospeek-tui = { version = "0.1.0", path = "../rospeek-tui" }
 rospeek-gui = { version = "0.1.0", path = "../rospeek-gui", optional = true }
 
 [[bin]]
