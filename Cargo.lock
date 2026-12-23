@@ -3661,6 +3661,7 @@ dependencies = [
  "rospeek-app",
  "rospeek-core",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
