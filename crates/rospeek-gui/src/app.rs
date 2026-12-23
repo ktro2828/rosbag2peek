@@ -4,7 +4,7 @@ use rfd::FileDialog;
 use rospeek_core::{
     CdrDecoder, MessageSchema, RawMessage, SchemaSet, Topic, ns_to_iso, try_decode_binary,
 };
-use std::{f32, path::PathBuf, sync::Arc};
+use std::{path::PathBuf, sync::Arc};
 
 use crate::backend::Backend;
 
@@ -180,7 +180,7 @@ impl<B: Backend + 'static> App<B> {
                 if ui
                     .selectable_label(
                         select,
-                        to_rich_text(&format!("{} [{}]", topic.name, &topic.type_name)),
+                        to_rich_text(&format!("{} [{}]", topic.name, topic.type_name)),
                     )
                     .clicked()
                 {
