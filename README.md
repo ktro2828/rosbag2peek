@@ -35,12 +35,11 @@
 <details>
 <summary>Results and conditions</summary>
 
-| Command                                | Messages | rospeek | ROS 2 Jazzy | Speedup |
-| -------------------------------------- | -------: | ------: | ----------: | ------: |
-| `info`                                 |        - | 0.005 s |     0.180 s |     36x |
-| `dump` `/localization/kinematic_state` |    2,828 | 0.489 s |     0.943 s |    1.9x |
-| `dump` `/tf`                           |    2,838 | 0.478 s |     0.700 s |    1.5x |
-| `dump` `/diagnostics`                  |   34,579 | 0.798 s |     4.175 s |    5.2x |
+| Command                                      | Messages | rospeek | ROS 2 Jazzy | Speedup |
+| -------------------------------------------- | -------: | ------: | ----------: | ------: |
+| `info`                                       |        - | 0.005 s |     0.180 s |     36x |
+| `dump` `tf2_msgs/msg/TFMessage`              |    2,838 | 0.478 s |     0.700 s |    1.5x |
+| `dump` `diagnostic_msgs/msg/DiagnosticArray` |   34,579 | 0.798 s |     4.175 s |    5.2x |
 
 - Median execution time for a 325 MiB `.mcap` (zstd, 211 topics, 214,065 messages) with warm page cache. `.db3` is not measured.
 - `info` is compared with `ros2 bag info`, which includes about 0.15 s to start the `ros2` command.
