@@ -392,7 +392,11 @@ fn test_playback() {
     harness.assert_shown("1.000 / 1.000 s");
     harness.wait_for("#249 ");
 
-    // paging goes back to the list
+    // paging goes back to the list, and does not go back from the last page
+    harness.assert_shown("226 - 250 / 250");
+    harness.press(KeyCode::Char('n'));
+    harness.assert_shown("226 - 250 / 250");
+    harness.assert_shown("▸ #249 ");
     harness.press(KeyCode::Char('p'));
     harness.wait_for("▸ #130 ");
 }

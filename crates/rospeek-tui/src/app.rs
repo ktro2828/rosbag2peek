@@ -477,7 +477,8 @@ impl<B: Backend + 'static> App<B> {
         let last = messages.selection.last_offset();
         let request = &mut messages.selection.request;
         let offset = if forward {
-            (request.offset + request.limit).min(last)
+            // the page requested to follow the timeline can be after the last offset
+            (request.offset + request.limit).min(last.max(request.offset))
         } else {
             request.offset.saturating_sub(request.limit)
         };
