@@ -1,13 +1,9 @@
 mod command;
 
 use clap::Parser;
-use rospeek_core::{RosPeekResult, try_decode_csv, try_decode_json};
+use rospeek_core::{ExportFormat, RosPeekResult, export_topic};
 use rospeek_gui::{create_reader, spawn_app};
-use std::{
-    collections::BTreeMap,
-    fs::File,
-    io::{BufWriter, Write},
-};
+use std::{collections::BTreeMap, path::Path};
 
 use crate::command::{Command, DumpFormat};
 
@@ -76,29 +72,21 @@ fn main() -> RosPeekResult<()> {
             let reader = create_reader(bag)?;
             println!("✨Successfully opened bag, starting to decode messages");
             println!(">> Start dumping results into {format:?}");
-            let filename = match format {
-                DumpFormat::Json => {
-                    let filename = topic.trim_start_matches('/').replace('/', ".") + ".json";
-                    // serde_json writes each token separately, so buffering is necessary
-                    let mut writer = BufWriter::new(File::create(&filename)?);
-                    let values = try_decode_json(reader, &topic, since, until, limit, offset)?;
-                    serde_json::to_writer_pretty(&mut writer, &values)?;
-                    writer.flush()?;
-                    filename
-                }
-                DumpFormat::Csv => {
-                    let filename = topic.trim_start_matches('/').replace('/', ".") + ".csv";
-                    let writer = File::create(&filename)?;
-                    let mut csv_writer = csv::WriterBuilder::new().from_writer(writer);
-                    let (columns, values) =
-                        try_decode_csv(reader, &topic, since, until, limit, offset)?;
-                    csv_writer.write_record(columns)?;
-                    for value in values {
-                        csv_writer.write_record(value)?
-                    }
-                    filename
-                }
+            let export_format = match format {
+                DumpFormat::Json => ExportFormat::Json,
+                DumpFormat::Csv => ExportFormat::Csv,
             };
+            let filename = export_format.file_name(&topic);
+            export_topic(
+                reader.as_ref(),
+                &topic,
+                export_format,
+                Path::new(&filename),
+                since,
+                until,
+                limit,
+                offset,
+            )?;
             println!("✨Success to save {format:?} to: {filename}");
         }
         Command::App { bag } => spawn_app(bag)?,
