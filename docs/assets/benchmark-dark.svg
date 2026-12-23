@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="256" viewBox="0 0 820 256" role="img" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif">
+<title>Execution time of rospeek and ROS 2 Jazzy in seconds</title><desc>info: rospeek 0.005 s, ROS 2 Jazzy 0.180 s; dump TFMessage: rospeek 0.478 s, ROS 2 Jazzy 0.700 s; dump DiagnosticArray: rospeek 0.798 s, ROS 2 Jazzy 4.175 s</desc>
+<text x="16" y="24" font-size="16" font-weight="600" fill="#f0f6fc">Execution time in seconds (lower is better)</text>
+<rect x="16" y="41" width="12" height="12" rx="3" fill="#9887ef"/><text x="34" y="51.5" font-size="13" fill="#9198a1">rospeek</text>
+<rect x="98" y="41" width="12" height="12" rx="3" fill="#59636e"/><text x="116" y="51.5" font-size="13" fill="#9198a1">ROS 2 Jazzy</text>
+<text x="804" y="51.5" font-size="13" text-anchor="end" fill="#9198a1">Speedup</text>
+<text x="176" y="96" font-size="13" font-weight="600" text-anchor="end" fill="#f0f6fc">info</text><text x="176" y="113" font-size="12" text-anchor="end" fill="#9198a1">211 topics</text>
+<path d="M190 84h0.75a0.75 0.75 0 0 1 0.75 0.75v12.50a0.75 0.75 0 0 1 -0.75 0.75h-0.75z" fill="#9887ef"/><text x="199.5" y="95.5" font-size="12" font-weight="600" fill="#f0f6fc">0.005</text>
+<path d="M190 100h16.69a4.00 4.00 0 0 1 4.00 4.00v6.00a4.00 4.00 0 0 1 -4.00 4.00h-16.69z" fill="#59636e"/><text x="218.7" y="111.5" font-size="12" font-weight="400" fill="#9198a1">0.180</text>
+<text x="804" y="104" font-size="16" font-weight="600" text-anchor="end" fill="#f0f6fc">36x</text>
+<text x="176" y="152" font-size="13" font-weight="600" text-anchor="end" fill="#f0f6fc">dump TFMessage</text><text x="176" y="169" font-size="12" text-anchor="end" fill="#9198a1">2,838 messages</text>
+<path d="M190 140h50.96a4.00 4.00 0 0 1 4.00 4.00v6.00a4.00 4.00 0 0 1 -4.00 4.00h-50.96z" fill="#9887ef"/><text x="253.0" y="151.5" font-size="12" font-weight="600" fill="#f0f6fc">0.478</text>
+<path d="M190 156h76.48a4.00 4.00 0 0 1 4.00 4.00v6.00a4.00 4.00 0 0 1 -4.00 4.00h-76.48z" fill="#59636e"/><text x="278.5" y="167.5" font-size="12" font-weight="400" fill="#9198a1">0.700</text>
+<text x="804" y="160" font-size="16" font-weight="600" text-anchor="end" fill="#f0f6fc">1.5x</text>
+<text x="176" y="208" font-size="13" font-weight="600" text-anchor="end" fill="#f0f6fc">dump DiagnosticArray</text><text x="176" y="225" font-size="12" text-anchor="end" fill="#9198a1">34,579 messages</text>
+<path d="M190 196h87.75a4.00 4.00 0 0 1 4.00 4.00v6.00a4.00 4.00 0 0 1 -4.00 4.00h-87.75z" fill="#9887ef"/><text x="289.7" y="207.5" font-size="12" font-weight="600" fill="#f0f6fc">0.798</text>
+<path d="M190 212h476.00a4.00 4.00 0 0 1 4.00 4.00v6.00a4.00 4.00 0 0 1 -4.00 4.00h-476.00z" fill="#59636e"/><text x="678.0" y="223.5" font-size="12" font-weight="400" fill="#9198a1">4.175</text>
+<text x="804" y="216" font-size="16" font-weight="600" text-anchor="end" fill="#f0f6fc">5.2x</text>
+<path d="M189.5 78V240" stroke="#3d444d"/></svg>

@@ -14,9 +14,15 @@ cargo install --path crates/rospeek-cli
 rospeek info <BAG_FILE>
 ```
 
-```shell
-  Topic name  |  [Message type]  |  (Serialization format)
-- /test_topic [std_msgs/String] (cdr)
+```txt
+File:             test.db3
+Bag size:         0.000 GiB
+Storage type:     Sqlite3
+Duration:         0 s
+Start:            1970-01-01 00:00:01
+End:              1970-01-01 00:00:01
+Topic Information:
+   - Topic: /test_topic | Type: std_msgs/msg/String | Count: 1 | Serialization Format: cdr
 ```
 
 ### Show a Specific Topic
@@ -25,21 +31,28 @@ rospeek info <BAG_FILE>
 rospeek show <BAG_FILE> --topic <TOPIC_NAME> --count <NUM_COUNT>
 ```
 
-```shell
-[0] t = 1234567890 ns, 7 bytes
+```txt
+[0] t = 1234567890 ns, 14 bytes
 ```
 
-### Decode CDR-encoded messages into JSON
+### Decode Messages and Dump into JSON/CSV
 
 ```shell
-rosppek decode <BAG_FILE> --topic <TOPIC_NAME>
+rospeek dump <BAG_FILE> --topic <TOPIC_NAME> --format <json|csv>
 ```
 
-```shell
-// === Message 0 ===
-// Object {
-//     "data": String("hello"),
-// }
+The results are saved in the current directory, such as `test_topic.json` for `/test_topic`:
 
-Success to save JSON to: test_topic.json
+```json
+[
+  {
+    "data": "hello"
+  }
+]
+```
+
+### Spawn GUI
+
+```shell
+rospeek app
 ```
