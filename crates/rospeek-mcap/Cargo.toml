@@ -1,10 +1,14 @@
 [package]
 name = "rospeek-mcap"
-version = "0.1.0"
-edition = "2024"
+description = "Reader of ROS 2 bags in MCAP (.mcap) for rospeek"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords.workspace = true
 
 [dependencies]
-rospeek-core = { version = "0.1.0", path = "../rospeek-core" }
+rospeek-core = { workspace = true }
 mcap = "0.23.2"
 memmap2 = "0.9.7"
 anyhow = "1.0.100"

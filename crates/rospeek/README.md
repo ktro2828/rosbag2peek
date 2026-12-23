@@ -1,11 +1,16 @@
-# rospeek-cli
+# rospeek
 
-A crate for the command line interface for `rospeek`.
+Inspect ROS 2 bags (`.mcap` and `.db3`) in the CLI, TUI and GUI, without a ROS environment.
+
+See the [repository](https://github.com/ktro2828/rosbag2peek) for details.
 
 ## Usage
 
 ```shell
-cargo install --path crates/rospeek-cli
+cargo install rospeek
+
+# Without the GUI
+cargo install rospeek --no-default-features
 ```
 
 ### Show File Information and List Topics

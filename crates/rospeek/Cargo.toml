@@ -1,0 +1,24 @@
+[package]
+name = "rospeek"
+description = "Inspect ROS 2 bags in the CLI, TUI and GUI without a ROS environment"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories = ["command-line-utilities", "science::robotics"]
+
+[features]
+default = ["gui"]
+gui = ["dep:rospeek-gui"]
+
+[dependencies]
+clap = { version = "4.5.42", features = ["derive"] }
+rospeek-app = { workspace = true }
+rospeek-core = { workspace = true }
+rospeek-tui = { workspace = true }
+rospeek-gui = { workspace = true, optional = true }
+
+[[bin]]
+name = "rospeek"
+path = "src/main.rs"

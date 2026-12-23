@@ -1,12 +1,17 @@
 [package]
 name = "rospeek-db3"
-version = "0.1.0"
-edition = "2024"
+description = "Reader of ROS 2 bags in SQLite3 (.db3) for rospeek"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords.workspace = true
 
 [dependencies]
 anyhow = "1.0.100"
-rospeek-core = { version = "0.1.0", path = "../rospeek-core" }
-rusqlite = "0.37.0"
+rospeek-core = { workspace = true }
+# build SQLite from the source, so that it does not have to be installed
+rusqlite = { version = "0.37.0", features = ["bundled"] }
 
 [dev-dependencies]
 tempfile = "3"
