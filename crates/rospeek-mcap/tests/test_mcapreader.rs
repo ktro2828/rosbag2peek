@@ -1,6 +1,6 @@
 use std::{collections::BTreeMap, fs::File, path::Path};
 
-use mcap::{Writer, records::MessageHeader};
+use mcap::{WriteOptions, Writer, records::MessageHeader};
 use rospeek_core::{BagReader, DefinitionEncoding};
 use rospeek_mcap::McapReader;
 
@@ -61,4 +61,98 @@ fn test_unusable_message_definition() {
                 .is_none()
         );
     }
+}
+
+/// Writes messages on two topics, one of which has two channels, and a channel without messages.
+fn write_multi_topics(path: &Path, options: WriteOptions) {
+    let mut writer = options.create(File::create(path).unwrap()).unwrap();
+    let foo_schema = writer
+        .add_schema("foo_msgs/msg/Foo", "ros2msg", b"uint8 data")
+        .unwrap();
+    let bar_schema = writer
+        .add_schema("foo_msgs/msg/Bar", "ros2msg", b"uint8 value")
+        .unwrap();
+    let mut add_channel = |schema, topic, publisher: &str| {
+        let metadata = BTreeMap::from([("publisher".to_string(), publisher.to_string())]);
+        writer.add_channel(schema, topic, "cdr", &metadata).unwrap()
+    };
+    let channels = [
+        add_channel(foo_schema, "/foo", "a"),
+        add_channel(bar_schema, "/bar", "a"),
+        add_channel(foo_schema, "/foo", "b"),
+    ];
+    add_channel(foo_schema, "/no_messages", "a");
+
+    for (i, log_time) in [30, 10, 20, 40].into_iter().enumerate() {
+        let header = MessageHeader {
+            channel_id: channels[i % channels.len()],
+            sequence: 0,
+            log_time,
+            publish_time: log_time,
+        };
+        writer
+            .write_to_known_channel(&header, &[0x00, 0x01, 0x00, 0x00, i as u8])
+            .unwrap();
+    }
+    writer.finish().unwrap();
+}
+
+#[test]
+fn test_overview_with_and_without_summary() {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, options) in [
+        ("full", WriteOptions::new()),
+        (
+            "no_summary",
+            WriteOptions::new()
+                .emit_summary_records(false)
+                .emit_summary_offsets(false),
+        ),
+        ("no_statistics", WriteOptions::new().emit_statistics(false)),
+        ("no_channels", WriteOptions::new().repeat_channels(false)),
+        ("no_schemas", WriteOptions::new().repeat_schemas(false)),
+    ] {
+        let path = dir.path().join(format!("{name}.mcap"));
+        write_multi_topics(&path, options);
+
+        let reader = McapReader::open(&path).unwrap_or_else(|e| panic!("{name}: {e}"));
+
+        let stats = reader.stats();
+        assert_eq!(stats.duration_sec, 30.0 / 1e9, "{name}");
+
+        let topics: Vec<_> = reader
+            .topics()
+            .unwrap()
+            .into_iter()
+            .map(|t| (t.name, t.type_name, t.count))
+            .collect();
+        assert_eq!(
+            topics,
+            [
+                ("/bar", "foo_msgs/msg/Bar", 1),
+                ("/foo", "foo_msgs/msg/Foo", 3)
+            ]
+            .map(|(name, t, count)| (name.to_string(), t.to_string(), count)),
+            "{name}"
+        );
+        for type_name in ["foo_msgs/msg/Foo", "foo_msgs/msg/Bar"] {
+            let definition = reader.message_definition(type_name).unwrap();
+            assert!(definition.is_some(), "{name}: {type_name}");
+        }
+        assert_eq!(reader.read_messages("/foo").unwrap().len(), 3, "{name}");
+    }
+}
+
+#[test]
+fn test_empty_bag() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("empty.mcap");
+    Writer::new(File::create(&path).unwrap())
+        .unwrap()
+        .finish()
+        .unwrap();
+
+    let reader = McapReader::open(&path).unwrap();
+    assert_eq!(reader.stats().duration_sec, 0.0);
+    assert!(reader.topics().unwrap().is_empty());
 }

@@ -1,6 +1,11 @@
-use std::{collections::HashMap, fs::File, path::Path};
+use std::{
+    collections::{BTreeMap, HashMap},
+    fs::File,
+    path::Path,
+    sync::Arc,
+};
 
-use mcap::MessageStream;
+use mcap::{Channel, MessageStream, Summary};
 use memmap2::Mmap;
 use rospeek_core::{
     BagReader, BagStats, DefinitionEncoding, MessageDefinition, RawMessage, RosPeekResult,
@@ -10,6 +15,7 @@ use rospeek_core::{
 pub struct McapReader {
     mmap: Mmap,
     stats: BagStats,
+    topics: Vec<Topic>,
     definitions: HashMap<String, MessageDefinition>,
 }
 
@@ -24,32 +30,11 @@ impl BagReader for McapReader {
         let fd = File::open(path.as_ref())?;
         let mmap = unsafe { Mmap::map(&fd) }?;
 
-        // TODO(kto2828): Implement stats calculation
-        let mut start_ns = u64::MAX;
-        let mut end_ns = u64::MIN;
-        let mut definitions = HashMap::new();
-
-        let stream = MessageStream::new(&mmap)?;
-
-        for message_result in stream.into_iter() {
-            let message = message_result?;
-
-            let log_time = message.log_time;
-
-            if log_time < start_ns {
-                start_ns = log_time;
-            }
-            if log_time > end_ns {
-                end_ns = log_time;
-            }
-
-            if let Some(schema) = &message.channel.schema
-                && !definitions.contains_key(&schema.name)
-                && let Some(definition) = to_definition(schema)
-            {
-                definitions.insert(schema.name.clone(), definition);
-            }
-        }
+        let overview = match Overview::from_summary(&mmap) {
+            Some(overview) => overview,
+            None => Overview::from_messages(&mmap)?,
+        };
+        let (start_ns, end_ns) = (overview.start_ns, overview.end_ns);
 
         let stats = BagStats {
             path: path.as_ref().display().to_string(),
@@ -60,9 +45,13 @@ impl BagReader for McapReader {
             end_time: ns_to_iso(end_ns),
         };
 
+        let topics = overview.topics();
+        let definitions = overview.definitions();
+
         Ok(Self {
             mmap,
             stats,
+            topics,
             definitions,
         })
     }
@@ -72,35 +61,7 @@ impl BagReader for McapReader {
     }
 
     fn topics(&self) -> RosPeekResult<Vec<Topic>> {
-        let stream = self.as_stream()?;
-
-        let topic_map: Result<HashMap<String, Topic>, anyhow::Error> = stream.into_iter().try_fold(
-            HashMap::<String, Topic>::new(),
-            |mut acc, message_result| {
-                let message = message_result?;
-                let topic_name = message.channel.topic.clone();
-
-                acc.entry(topic_name.clone())
-                    .and_modify(|topic| topic.count += 1)
-                    .or_insert_with(|| Topic {
-                        id: message.channel.id,
-                        name: topic_name,
-                        type_name: message
-                            .channel
-                            .schema
-                            .as_ref()
-                            .map(|s| s.name.clone())
-                            .unwrap_or_default(),
-                        count: 1,
-                        serialization_format: message.channel.message_encoding.clone(),
-                        offered_qos_profiles: None,
-                    });
-
-                Ok(acc)
-            },
-        );
-
-        topic_map.map(|map| map.into_values().collect())
+        Ok(self.topics.clone())
     }
 
     fn message_definition(&self, type_name: &str) -> RosPeekResult<Option<MessageDefinition>> {
@@ -166,6 +127,102 @@ impl BagReader for McapReader {
         }
 
         Ok(results)
+    }
+}
+
+/// Overview of an MCAP file, which is the source of statistics, topics and definitions.
+struct Overview<'a> {
+    start_ns: u64,
+    end_ns: u64,
+    /// Channels that have messages and the number of the messages, sorted by the channel ID.
+    channels: BTreeMap<u16, (Arc<Channel<'a>>, u64)>,
+}
+
+impl<'a> Overview<'a> {
+    /// Reads the summary section without scanning messages.
+    ///
+    /// Returns `None` if the summary is missing, broken or incomplete, because all of its contents
+    /// are optional.
+    fn from_summary(mcap: &'a [u8]) -> Option<Self> {
+        let summary = Summary::read(mcap).ok()??;
+        let stats = summary.stats?;
+
+        let mut channels = BTreeMap::new();
+        for (id, count) in stats.channel_message_counts {
+            if count > 0 {
+                channels.insert(id, (summary.channels.get(&id)?.clone(), count));
+            }
+        }
+        let total: u64 = channels.values().map(|(_, count)| count).sum();
+
+        (total == stats.message_count).then_some(Self {
+            start_ns: stats.message_start_time,
+            end_ns: stats.message_end_time,
+            channels,
+        })
+    }
+
+    /// Scans all messages.
+    fn from_messages(mcap: &'a [u8]) -> RosPeekResult<Self> {
+        let mut times: Option<(u64, u64)> = None;
+        let mut channels = BTreeMap::new();
+
+        for message in MessageStream::new(mcap)? {
+            let message = message?;
+
+            let time = message.log_time;
+            let (start, end) = times.unwrap_or((time, time));
+            times = Some((start.min(time), end.max(time)));
+
+            channels
+                .entry(message.channel.id)
+                .or_insert_with(|| (message.channel.clone(), 0))
+                .1 += 1;
+        }
+
+        let (start_ns, end_ns) = times.unwrap_or_default();
+        Ok(Self {
+            start_ns,
+            end_ns,
+            channels,
+        })
+    }
+
+    /// Returns topics sorted by name. Channels sharing a topic are merged into one.
+    fn topics(&self) -> Vec<Topic> {
+        let mut topics = BTreeMap::<&str, Topic>::new();
+        for (channel, count) in self.channels.values() {
+            topics
+                .entry(&channel.topic)
+                .and_modify(|topic| topic.count += count)
+                .or_insert_with(|| Topic {
+                    id: channel.id,
+                    name: channel.topic.clone(),
+                    type_name: channel
+                        .schema
+                        .as_ref()
+                        .map(|s| s.name.clone())
+                        .unwrap_or_default(),
+                    count: *count,
+                    serialization_format: channel.message_encoding.clone(),
+                    offered_qos_profiles: None,
+                });
+        }
+        topics.into_values().collect()
+    }
+
+    /// Returns embedded definitions by the type name.
+    fn definitions(&self) -> HashMap<String, MessageDefinition> {
+        let mut definitions = HashMap::new();
+        for (channel, _) in self.channels.values() {
+            if let Some(schema) = &channel.schema
+                && !definitions.contains_key(&schema.name)
+                && let Some(definition) = to_definition(schema)
+            {
+                definitions.insert(schema.name.clone(), definition);
+            }
+        }
+        definitions
     }
 }
 
