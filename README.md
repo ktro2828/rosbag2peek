@@ -20,7 +20,7 @@ ros2 bag info  |█████████████████████�
 - Cross-platform -- Works on Linux, macOS, and Windows
 - Format support -- ROS 2 `.db3`, `.mcap`
 - No ROS 2 environment required -- Decodes messages with the definitions embedded in bags
-  - `.db3` recorded by ROS 2 Humble or older has no definitions, so that sourcing ROS 2 environment is required to decode messages
+  - `.db3` recorded by ROS 2 Humble or older has no definitions, so its messages cannot be decoded (`info` and `show` are still available)
 
 ## Quick Start
 

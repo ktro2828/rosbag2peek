@@ -4,7 +4,7 @@ use std::{
     sync::Arc,
 };
 
-use anyhow::bail;
+use anyhow::{Context, bail};
 use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
 use serde_json::{Value, json};
 
@@ -31,7 +31,7 @@ impl From<&[u8]> for Endianness {
 pub struct CdrDecoder<'a> {
     endianness: Endianness,
     cursor: Cursor<&'a [u8]>,
-    cache: HashMap<String, Arc<MessageSchema>>,
+    schemas: HashMap<String, Arc<MessageSchema>>,
 }
 
 impl<'a> CdrDecoder<'a> {
@@ -43,7 +43,7 @@ impl<'a> CdrDecoder<'a> {
         Self {
             endianness: Endianness::from(data),
             cursor: Cursor::new(&data[4..]), // first 4bytes are header, so skip them
-            cache: HashMap::new(),
+            schemas: HashMap::new(),
         }
     }
 
@@ -55,7 +55,7 @@ impl<'a> CdrDecoder<'a> {
         Self {
             endianness: Endianness::Little,
             cursor: Cursor::new(&[]),
-            cache: schemas.schemas().clone(),
+            schemas: schemas.schemas().clone(),
         }
     }
 
@@ -137,12 +137,11 @@ impl<'a> CdrDecoder<'a> {
         Ok(json!(items))
     }
 
-    fn get_schema(&mut self, type_name: &str) -> RosPeekResult<Arc<MessageSchema>> {
-        if !self.cache.contains_key(type_name) {
-            let schema = Arc::new(MessageSchema::try_from(type_name)?);
-            self.cache.insert(type_name.to_string(), schema);
-        }
-        Ok(self.cache.get(type_name).unwrap().clone())
+    fn get_schema(&self, type_name: &str) -> RosPeekResult<Arc<MessageSchema>> {
+        self.schemas
+            .get(type_name)
+            .cloned()
+            .with_context(|| format!("Schema of {type_name} is not found"))
     }
 
     // === Decode methods for each primitive ===
