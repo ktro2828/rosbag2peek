@@ -1,105 +1,123 @@
+<div align="center">
+
+<img src="./docs/assets/icon.png" alt="rospeek icon" width="200"/>
+
 # rospeek
 
-<div align="center">
-    <img src="./docs/assets/icon.png" alt="icon" width="40%"/>
-</div>
+**A blazing-fast, cross-platform ROS 2 bag analyzer written in Rust**
 
-`rospeek` is a blazing-fast, cross-platform ROS 2 bag analyzer written in Rust.
+[![build-and-test](https://github.com/ktro2828/rosbag2peek/actions/workflows/build-and-test.yml/badge.svg?branch=main)](https://github.com/ktro2828/rosbag2peek/actions/workflows/build-and-test.yml)
+![Rust](https://img.shields.io/badge/Rust-2024_edition-6a4ce2?logo=rust)
+![Bag formats](https://img.shields.io/badge/bag-.mcap_%7C_.db3-6a4ce2)
+
+[Features](#features) • [Benchmark](#benchmark) • [Installation](#installation) • [Usage](#usage) • [Limitations](#limitations)
+
+</div>
 
 ## Features
 
-- Cross-platform -- Works on Linux, macOS, and Windows
-- Format support -- ROS 2 `.db3`, `.mcap`
-- No ROS 2 environment required -- Decodes messages with the definitions embedded in bags
-
-### Limitations
-
-The following messages cannot be decoded, while `info` and `show` are still available:
-
-- Messages in `.db3` recorded by ROS 2 Humble or older, which has no embedded definitions
-- Empty message types such as `std_msgs/msg/Empty`, whose definitions are recorded as empty
-- Messages including `wstring`
+- **Fast:** Shows the overview of a 325 MiB bag in 5 ms
+- **No ROS 2 required:** Decodes messages with the definitions embedded in bags
+- **Two formats:** Reads both `.mcap` and `.db3`
+- **Export:** Dumps decoded messages into JSON or CSV
+- **CLI and GUI:** Inspects messages in the terminal or in a desktop application
+- **Cross-platform:** Works on Linux, macOS, and Windows
 
 ## Benchmark
 
-| Command                                                 | rospeek | ROS 2 Jazzy |              |
-| ------------------------------------------------------- | ------: | ----------: | -----------: |
-| `info`                                                  | 0.005 s |     0.180 s | ~36x faster  |
-| `dump` `/localization/kinematic_state` (2,828 messages) | 0.489 s |     0.943 s | ~1.9x faster |
-| `dump` `/tf` (2,838 messages)                           | 0.478 s |     0.700 s | ~1.5x faster |
-| `dump` `/diagnostics` (34,579 messages)                 | 0.798 s |     4.175 s | ~5.2x faster |
+<div align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/benchmark-dark.svg">
+    <img src="./docs/assets/benchmark-light.svg" alt="Execution time of rospeek and ROS 2 Jazzy. rospeek is 36x faster for info, and 1.5x to 5.2x faster for dump." width="820"/>
+  </picture>
+</div>
+
+<details>
+<summary>Results and conditions</summary>
+
+| Command                                | Messages | rospeek | ROS 2 Jazzy | Speedup |
+| -------------------------------------- | -------: | ------: | ----------: | ------: |
+| `info`                                 |        - | 0.005 s |     0.180 s |     36x |
+| `dump` `/localization/kinematic_state` |    2,828 | 0.489 s |     0.943 s |    1.9x |
+| `dump` `/tf`                           |    2,838 | 0.478 s |     0.700 s |    1.5x |
+| `dump` `/diagnostics`                  |   34,579 | 0.798 s |     4.175 s |    5.2x |
 
 - Median execution time for a 325 MiB `.mcap` (zstd, 211 topics, 214,065 messages) with warm page cache. `.db3` is not measured.
 - `info` is compared with `ros2 bag info`, which includes about 0.15 s to start the `ros2` command.
 - `dump` is compared with a Python script using `rosbag2_py` and `rclpy` that writes the same JSON, since `ros2 bag` has no equivalent command.
 - `info` is fast for `.mcap` with a summary section. Otherwise, all messages are scanned once.
 
-## Quick Start
+</details>
 
-### Build
+## Installation
 
 ```bash
 git clone https://github.com/ktro2828/rosbag2peek.git
 cd rosbag2peek
-cargo build --release
-```
-
-### Install CLI
-
-```bash
 cargo install --path crates/rospeek-cli
 ```
 
-Then, you can refer to usage of CLI with `rospeek -h`.
+## Usage
 
-#### 1. Show Bag Information and List Topics
+| Command                              | Description                                    |
+| ------------------------------------ | ---------------------------------------------- |
+| [`rospeek info`](#bag-overview)      | Show the overview of a bag and list topics     |
+| [`rospeek show`](#message-list)      | List the timestamp and size of messages        |
+| [`rospeek dump`](#decode-and-export) | Decode messages and dump them into JSON or CSV |
+| [`rospeek app`](#gui)                | Spawn the GUI application                      |
 
-This command shows overviews of a bag file, similar to `ros2 bag info`:
+Run `rospeek <COMMAND> -h` to see all options.
 
-```bash
-rospeek info <BAG_FILE>
+### Bag overview
+
+```console
+$ rospeek info test.db3
+File:             test.db3
+Bag size:         0.000 GiB
+Storage type:     Sqlite3
+Duration:         0 s
+Start:            1970-01-01 00:00:01
+End:              1970-01-01 00:00:01
+Topic Information:
+   - Topic: /test_topic | Type: std_msgs/msg/String | Count: 1 | Serialization Format: cdr
 ```
 
-#### 2. List Topic Messages
+### Message list
 
-This command shows the timestamp and size of serialized messages:
-
-```bash
-rospeek show <BAG_FILE> -t <TOPIC_NAME> [-c <COUNT>] [--offset <OFFSET>]
+```console
+$ rospeek show test.db3 -t /test_topic --count 1
+[0] t = 1234567890 ns, 14 bytes
 ```
 
-#### 3. Decode Topic Messages and Dump into JSON/CSV
-
-This command decodes topic messages and dumps them into JSON or CSV format.
+### Decode and export
 
 ```bash
-rospeek dump <BAG_FILE> -t <TOPIC_NAME> [-f json|csv]
+# Dump all messages of /foo/bar into foo.bar.json
+rospeek dump <BAG_FILE> -t /foo/bar
+
+# Dump into foo.bar.csv
+rospeek dump <BAG_FILE> -t /foo/bar -f csv
+
+# Dump messages between two timestamps in nanoseconds
+rospeek dump <BAG_FILE> -t /foo/bar --since 1640995200000000000 --until 1640995260000000000
+
+# Skip 200 messages and dump the next 100
+rospeek dump <BAG_FILE> -t /foo/bar --offset 200 --limit 100
 ```
 
-The output file is saved with the filename that separates the topic namespace by dots.
+The output file is saved in the current directory, and named after the topic with its namespaces separated by dots.
 
-For example, the following command dumps `/foo/bar` into `foo.bar.json`:
-
-```bash
-rospeek dump <BAG_FILE> -t /foo/bar -f json
-```
-
-You can also dump messages between two timestamps in nanoseconds:
-
-```bash
-rospeek dump <BAG_FILE> -t /foo/bar -f json --since 1640995200000000000 --until 1640995260000000000
-```
-
-`--limit` and `--offset` are also available to dump a part of messages:
-
-```bash
-rospeek dump <BAG_FILE> -t /foo/bar -f json --limit 100 --offset 200
-```
-
-#### 4. Spawn GUI
-
-This command spawns a GUI application for visualizing bag files:
+### GUI
 
 ```bash
 rospeek app
 ```
+
+## Limitations
+
+> [!NOTE]
+> The following messages cannot be decoded, while `info` and `show` are still available.
+>
+> - Messages in `.db3` recorded by ROS 2 Humble or older, which has no embedded definitions
+> - Empty message types such as `std_msgs/msg/Empty`, whose definitions are recorded as empty
+> - Messages including `wstring`
