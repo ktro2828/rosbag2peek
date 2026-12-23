@@ -2,11 +2,11 @@ use std::path::Path;
 
 use anyhow::anyhow;
 use rospeek_core::{
-    BagReader, RawMessage, RosPeekResult, Topic, ns_to_iso,
+    BagReader, DefinitionEncoding, MessageDefinition, RawMessage, RosPeekResult, Topic, ns_to_iso,
     reader::{BagStats, StorageType},
     size_gb, to_duration_sec,
 };
-use rusqlite::{Connection, params_from_iter, types::Value as SqlValue};
+use rusqlite::{Connection, OptionalExtension, params_from_iter, types::Value as SqlValue};
 
 pub struct Db3Reader {
     connection: rusqlite::Connection,
@@ -69,6 +69,36 @@ impl BagReader for Db3Reader {
         })?;
 
         Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    fn message_definition(&self, type_name: &str) -> RosPeekResult<Option<MessageDefinition>> {
+        // bags recorded by ROS 2 Humble or older do not have this table
+        if !self.connection.table_exists(None, "message_definitions")? {
+            return Ok(None);
+        }
+
+        let row: Option<(String, String)> = self
+            .connection
+            .query_row(
+                r#"SELECT encoding, encoded_message_definition FROM message_definitions
+                        WHERE topic_type = ?1 AND encoded_message_definition != ''
+                        ORDER BY id LIMIT 1"#,
+                [type_name],
+                |row| {
+                    // comments in the definition are not guaranteed to be valid UTF-8
+                    let text = String::from_utf8_lossy(row.get_ref(1)?.as_bytes()?).into_owned();
+                    Ok((row.get(0)?, text))
+                },
+            )
+            .optional()?;
+
+        Ok(row.and_then(|(encoding, text)| {
+            Some(MessageDefinition {
+                type_name: type_name.to_string(),
+                encoding: DefinitionEncoding::from_name(&encoding)?,
+                text,
+            })
+        }))
     }
 
     fn read_messages(&self, topic_name: &str) -> RosPeekResult<Vec<rospeek_core::RawMessage>> {

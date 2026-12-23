@@ -4,7 +4,7 @@ use std::{
     path::Path,
 };
 
-use crate::{RawMessage, RosPeekResult, Topic};
+use crate::{MessageDefinition, RawMessage, RosPeekResult, Topic};
 
 pub trait BagReader: Send {
     /// Opens a bag file at the given path.
@@ -29,6 +29,15 @@ pub trait BagReader: Send {
     /// # Returns
     /// A result containing a vector of topics or an error.
     fn topics(&self) -> RosPeekResult<Vec<Topic>>;
+
+    /// Returns the definition of a message type embedded in the bag file.
+    ///
+    /// # Arguments
+    /// * `type_name` - Name of ROS message type, such as `foo_msgs/msg/Foo`.
+    ///
+    /// # Returns
+    /// A result containing the definition, or `None` if the bag file has no usable definition for the type.
+    fn message_definition(&self, type_name: &str) -> RosPeekResult<Option<MessageDefinition>>;
 
     /// Reads all messages from the bag file.
     ///
