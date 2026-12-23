@@ -54,7 +54,7 @@ The results are saved in the current directory, such as `test_topic.json` for `/
 ### Spawn GUI
 
 ```shell
-rospeek app [BAG_FILE]
+rospeek gui [BAG_FILE]
 ```
 
 ### Browse in the terminal

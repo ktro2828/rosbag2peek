@@ -70,9 +70,9 @@ pub(crate) enum Command {
         bag: PathBuf,
     },
 
-    /// Spawn GUI application
+    /// Browse a bag file in the GUI application
     #[cfg(feature = "gui")]
-    App {
+    Gui {
         #[arg(
             value_name = "BAGFILE",
             help = "Path to the [.db3, .mcap] bag file to open"

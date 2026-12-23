@@ -91,7 +91,7 @@ fn main() -> RosPeekResult<()> {
         }
         Command::Tui { bag } => rospeek_tui::run(bag)?,
         #[cfg(feature = "gui")]
-        Command::App { bag } => rospeek_gui::spawn_app(bag)?,
+        Command::Gui { bag } => rospeek_gui::spawn_app(bag)?,
     }
 
     Ok(())
