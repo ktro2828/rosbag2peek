@@ -123,7 +123,7 @@ The output file is saved in the current directory, and named after the topic wit
 rospeek tui <BAG_FILE>
 ```
 
-Topics, messages, search, export, and plots of numeric fields are available. Press `?` to see all keys.
+Messages, search, export, plots of numeric fields, and playback are available like the GUI. Press `?` to see all keys.
 
 ### 🎨 GUI
 

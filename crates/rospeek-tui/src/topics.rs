@@ -63,6 +63,27 @@ impl TopicList {
         self.cursor.step(amount, self.rows.len());
     }
 
+    /// Returns the topic at the cursor, which is the first one in the namespace if it is there.
+    pub fn topic_at_cursor(&self) -> Option<usize> {
+        match self.rows.get(self.cursor.index)? {
+            TopicRow::Topic { index, .. } => Some(*index),
+            TopicRow::Namespace { path, .. } => {
+                let prefix = format!("{path}/");
+                self.topics
+                    .iter()
+                    .position(|topic| topic.name.starts_with(&prefix))
+            }
+        }
+    }
+
+    /// Returns topics that match the filter, including those in closed namespaces.
+    pub fn matched_topics(&self) -> Vec<usize> {
+        let filter = self.filter.trim().to_lowercase();
+        (0..self.topics.len())
+            .filter(|index| matches_filter(&self.topics[*index], &filter))
+            .collect()
+    }
+
     /// Opens or closes the namespace at the cursor, or returns the index of the topic there.
     pub fn enter(&mut self) -> Option<usize> {
         match self.rows.get(self.cursor.index)? {

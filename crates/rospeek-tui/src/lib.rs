@@ -1,7 +1,11 @@
 use std::{
     io::{IsTerminal, stdout},
     path::PathBuf,
-    sync::{Arc, mpsc::channel},
+    sync::{
+        Arc,
+        mpsc::{RecvTimeoutError, channel},
+    },
+    time::{Duration, Instant},
 };
 
 use anyhow::{Context, bail};
@@ -21,6 +25,9 @@ mod topics;
 mod ui;
 
 use app::App;
+
+/// Interval to draw during the playback.
+const FRAME_INTERVAL: Duration = Duration::from_millis(50);
 
 enum Wake {
     Input(std::io::Result<Event>),
@@ -58,10 +65,32 @@ pub fn run(bag: PathBuf) -> RosPeekResult<()> {
         }
     });
 
+    // time of the previous frame during the playback
+    let mut last_tick: Option<Instant> = None;
     let mut run = || -> RosPeekResult<()> {
         while !app.should_quit() {
+            // include the time for decoding and drawing, so that the speed does not depend on it
+            let now = Instant::now();
+            if let Some(last) = last_tick {
+                app.tick(now - last);
+            }
+            last_tick = app.is_playing().then_some(now);
+
             terminal.draw(|frame| app.draw(frame))?;
-            match wakes.recv()? {
+            let wake = if app.is_playing() {
+                let remaining = FRAME_INTERVAL.saturating_sub(now.elapsed());
+                match wakes.recv_timeout(remaining) {
+                    Ok(wake) => Some(wake),
+                    Err(RecvTimeoutError::Timeout) => None,
+                    Err(e) => return Err(e.into()),
+                }
+            } else {
+                Some(wakes.recv()?)
+            };
+            let Some(wake) = wake else {
+                continue;
+            };
+            match wake {
                 // releases are also reported on Windows
                 Wake::Input(Ok(Event::Key(key))) if key.kind != KeyEventKind::Release => {
                     app.handle_key(key);

@@ -167,6 +167,21 @@ fn interpolate(points: &[Point], time: f64) -> Option<f64> {
     Some(before.1 + (after.1 - before.1) * (time - before.0) / (after.0 - before.0))
 }
 
+/// Returns the latest value at the time.
+pub fn value_at(points: &[Point], time: f64) -> Option<f64> {
+    let next = points.partition_point(|point| point.0 <= time);
+    Some(points[next.checked_sub(1)?].1)
+}
+
+/// Formats a value with enough digits to read.
+pub fn format_value(value: f64) -> String {
+    if value != 0.0 && !(1e-4..1e9).contains(&value.abs()) {
+        return format!("{value:.4e}");
+    }
+    let text = format!("{value:.6}");
+    text.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
 /// Formats a value on an axis, with digits enough to distinguish values in the width.
 pub fn format_tick(value: f64, width: f64) -> String {
     let digits = (2.0 - width.log10().floor()).clamp(0.0, 9.0) as usize;
@@ -287,6 +302,22 @@ mod tests {
         );
         assert_eq!(value_bounds(&samples, [3.0, 4.0]), [0.0, 1.0]);
         assert_eq!(value_bounds(&[], [0.0, 1.0]), [0.0, 1.0]);
+    }
+
+    #[test]
+    fn test_format_value() {
+        assert_eq!(format_value(100.0), "100");
+        assert_eq!(format_value(-0.25), "-0.25");
+        assert_eq!(format_value(0.00001), "1.0000e-5");
+        assert_eq!(format_value(0.0), "0");
+    }
+
+    #[test]
+    fn test_value_at() {
+        let points = [(1.0, 10.0), (2.0, 20.0)];
+        assert_eq!(value_at(&points, 0.5), None);
+        assert_eq!(value_at(&points, 1.5), Some(10.0));
+        assert_eq!(value_at(&points, 2.0), Some(20.0));
     }
 
     #[test]

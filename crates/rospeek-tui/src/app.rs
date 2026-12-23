@@ -1,6 +1,7 @@
 use std::{
     marker::PhantomData,
     path::{Path, PathBuf},
+    time::Duration,
 };
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -8,6 +9,7 @@ use ratatui::Frame;
 use rospeek_app::{
     backend::Backend,
     selection::Selection,
+    timeline::{Playback, SPEEDS},
     worker::{Event, Notify, SeriesKey, Worker},
 };
 use rospeek_core::{BagStats, ExportFormat};
@@ -54,6 +56,11 @@ pub struct App<B: Backend + 'static> {
     pub(crate) topics: TopicList,
     pub(crate) messages: Option<MessageList>,
     pub(crate) plot: PlotView,
+    pub(crate) playback: Playback,
+    /// Whether to show only the message at the cursor of the timeline.
+    follow: bool,
+    /// Whether to show the timeline of all topics.
+    pub(crate) show_all_lanes: bool,
     pub(crate) focus: Focus,
     pub(crate) prompt: Option<Prompt>,
     pub(crate) status: Option<Status>,
@@ -78,6 +85,9 @@ impl<B: Backend + 'static> App<B> {
             topics: TopicList::new(Vec::new()),
             messages: None,
             plot: PlotView::default(),
+            playback: Playback::default(),
+            follow: false,
+            show_all_lanes: false,
             focus: Focus::Topics,
             prompt: None,
             status: None,
@@ -103,8 +113,46 @@ impl<B: Backend + 'static> App<B> {
         ui::draw(self, frame);
     }
 
+    pub fn is_playing(&self) -> bool {
+        self.playback.playing
+    }
+
+    /// Advances the playback by the elapsed time.
+    pub fn tick(&mut self, elapsed: Duration) {
+        if self.playback.playing {
+            self.playback.advance(elapsed.as_secs_f64());
+            self.follow_cursor();
+        }
+    }
+
     /// Handles results of the worker.
     pub fn handle_events(&mut self) {
+        self.receive_events();
+        self.follow_cursor();
+    }
+
+    pub fn handle_key(&mut self, key: KeyEvent) {
+        self.process_key(key);
+        self.follow_cursor();
+    }
+
+    /// Shows the message at the cursor of the timeline, and requests the page including it.
+    fn follow_cursor(&mut self) {
+        let Some(messages) = &mut self.messages else {
+            return;
+        };
+        let selection = &mut messages.selection;
+        selection.current = self.playback.current_offset(&selection.topic.name);
+        if self.follow
+            && let Some(offset) = selection.offset_to_follow()
+        {
+            selection.request.offset = offset;
+            self.worker.request(selection.request.clone());
+        }
+        messages.update_follow(self.follow);
+    }
+
+    fn receive_events(&mut self) {
         while let Some(event) = self.worker.poll() {
             match event {
                 Event::Opened { stats, topics } => {
@@ -113,6 +161,7 @@ impl<B: Backend + 'static> App<B> {
                     let filter = std::mem::take(&mut self.topics.filter);
                     self.topics = TopicList::new(topics);
                     self.topics.set_filter(filter);
+                    self.worker.load_timeline::<B>();
                 }
                 Event::OpenFailed(e) => {
                     self.open_error = Some(format!("Failed to open {}: {e}", self.path.display()));
@@ -139,13 +188,12 @@ impl<B: Backend + 'static> App<B> {
                             .set_values(&key, values, stats.start_ns, |time, value| (time, value));
                     }
                 }
-                // not requested
-                Event::Timeline(_) => {}
+                Event::Timeline(timeline) => self.playback.set_timeline(timeline),
             }
         }
     }
 
-    pub fn handle_key(&mut self, key: KeyEvent) {
+    fn process_key(&mut self, key: KeyEvent) {
         if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
             self.request_quit();
             return;
@@ -186,12 +234,51 @@ impl<B: Backend + 'static> App<B> {
             KeyCode::Char('v') => self.switch_mode(),
             KeyCode::Char('e') => self.start_export(),
             KeyCode::Char('y') => self.copy(),
+            KeyCode::Char(' ') => self.follow |= self.playback.toggle(),
+            KeyCode::Char(',') => self.seek(|playback| playback.seek_by(-1.0)),
+            KeyCode::Char('.') => self.seek(|playback| playback.seek_by(1.0)),
+            KeyCode::Char('<') => self.seek(|playback| playback.seek_by(-10.0)),
+            KeyCode::Char('>') => self.seek(|playback| playback.seek_by(10.0)),
+            KeyCode::Char('[') => self.step_message(false),
+            KeyCode::Char(']') => self.step_message(true),
+            KeyCode::Char('s') => self.change_speed(1),
+            KeyCode::Char('S') => self.change_speed(-1),
+            KeyCode::Char('t') => self.show_all_lanes = !self.show_all_lanes,
+            KeyCode::Char('f') if self.follow => self.follow = false,
+            // only turns on following
+            KeyCode::Char('f') => self.seek(|_| {}),
             _ => match self.focus {
                 Focus::Topics => self.handle_topics_key(key.code),
                 Focus::Messages => self.handle_messages_key(key.code),
                 Focus::Plot => self.handle_plot_key(key.code),
             },
         }
+    }
+
+    /// Moves the cursor of the timeline, and follows it.
+    fn seek(&mut self, seek: impl FnOnce(&mut Playback)) {
+        if self.playback.loaded().is_some() {
+            seek(&mut self.playback);
+            self.follow = true;
+        } else {
+            let text = "The timeline is not available".to_string();
+            self.status = Some(Status::Error(text));
+        }
+    }
+
+    fn step_message(&mut self, forward: bool) {
+        if let Some(messages) = &self.messages {
+            let topic = messages.selection.topic.name.clone();
+            self.seek(|playback| playback.step(&topic, forward));
+        }
+    }
+
+    fn change_speed(&mut self, step: isize) {
+        let index = SPEEDS
+            .iter()
+            .position(|speed| *speed == self.playback.speed)
+            .unwrap_or_default();
+        self.playback.speed = SPEEDS[index.saturating_add_signed(step).min(SPEEDS.len() - 1)];
     }
 
     fn move_focus(&mut self, forward: bool) {
@@ -221,7 +308,7 @@ impl<B: Backend + 'static> App<B> {
 
     fn handle_topics_key(&mut self, code: KeyCode) {
         match code {
-            KeyCode::Enter | KeyCode::Char(' ') | KeyCode::Right | KeyCode::Char('l') => {
+            KeyCode::Enter | KeyCode::Right | KeyCode::Char('l') => {
                 if let Some(index) = self.topics.enter() {
                     self.select_topic(index);
                 }
@@ -236,7 +323,7 @@ impl<B: Backend + 'static> App<B> {
             return;
         };
         match code {
-            KeyCode::Enter | KeyCode::Char(' ') => messages.toggle(),
+            KeyCode::Enter => messages.toggle(),
             KeyCode::Right | KeyCode::Char('l') => messages.open(),
             KeyCode::Left | KeyCode::Char('h') if !messages.leave() => self.focus = Focus::Topics,
             KeyCode::Char('a') => self.add_plot(),
@@ -364,7 +451,12 @@ impl<B: Backend + 'static> App<B> {
         {
             return;
         }
-        let selection = Selection::new(index, self.topics.topics[index].clone(), PAGE_SIZE);
+        let mut selection = Selection::new(index, self.topics.topics[index].clone(), PAGE_SIZE);
+        if self.follow
+            && let Some(current) = self.playback.current_offset(&selection.topic.name)
+        {
+            selection.request.offset = current / PAGE_SIZE * PAGE_SIZE;
+        }
         self.worker.request(selection.request.clone());
 
         let (mode, query) = self
@@ -380,10 +472,13 @@ impl<B: Backend + 'static> App<B> {
         let Some(messages) = &mut self.messages else {
             return;
         };
+        // show the page as the list
+        self.follow = false;
         let last = messages.selection.last_offset();
         let request = &mut messages.selection.request;
         let offset = if forward {
-            (request.offset + request.limit).min(last)
+            // the page requested to follow the timeline can be after the last offset
+            (request.offset + request.limit).min(last.max(request.offset))
         } else {
             request.offset.saturating_sub(request.limit)
         };
