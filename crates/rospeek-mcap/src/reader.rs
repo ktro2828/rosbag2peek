@@ -1,15 +1,16 @@
-use std::{fs::File, path::Path};
+use std::{collections::HashMap, fs::File, path::Path};
 
 use mcap::MessageStream;
 use memmap2::Mmap;
 use rospeek_core::{
-    BagReader, BagStats, RawMessage, RosPeekResult, StorageType, Topic, ns_to_iso, size_gb,
-    to_duration_sec,
+    BagReader, BagStats, DefinitionEncoding, MessageDefinition, RawMessage, RosPeekResult,
+    StorageType, Topic, ns_to_iso, size_gb, to_duration_sec,
 };
 
 pub struct McapReader {
     mmap: Mmap,
     stats: BagStats,
+    definitions: HashMap<String, MessageDefinition>,
 }
 
 impl McapReader {
@@ -26,6 +27,7 @@ impl BagReader for McapReader {
         // TODO(kto2828): Implement stats calculation
         let mut start_ns = u64::MAX;
         let mut end_ns = u64::MIN;
+        let mut definitions = HashMap::new();
 
         let stream = MessageStream::new(&mmap)?;
 
@@ -40,6 +42,13 @@ impl BagReader for McapReader {
             if log_time > end_ns {
                 end_ns = log_time;
             }
+
+            if let Some(schema) = &message.channel.schema
+                && !definitions.contains_key(&schema.name)
+                && let Some(definition) = to_definition(schema)
+            {
+                definitions.insert(schema.name.clone(), definition);
+            }
         }
 
         let stats = BagStats {
@@ -51,7 +60,11 @@ impl BagReader for McapReader {
             end_time: ns_to_iso(end_ns),
         };
 
-        Ok(Self { mmap, stats })
+        Ok(Self {
+            mmap,
+            stats,
+            definitions,
+        })
     }
 
     fn stats(&self) -> &BagStats {
@@ -59,8 +72,6 @@ impl BagReader for McapReader {
     }
 
     fn topics(&self) -> RosPeekResult<Vec<Topic>> {
-        use std::collections::HashMap;
-
         let stream = self.as_stream()?;
 
         let topic_map: Result<HashMap<String, Topic>, anyhow::Error> = stream.into_iter().try_fold(
@@ -90,6 +101,10 @@ impl BagReader for McapReader {
         );
 
         topic_map.map(|map| map.into_values().collect())
+    }
+
+    fn message_definition(&self, type_name: &str) -> RosPeekResult<Option<MessageDefinition>> {
+        Ok(self.definitions.get(type_name).cloned())
     }
 
     fn read_messages(&self, topic_name: &str) -> RosPeekResult<Vec<RawMessage>> {
@@ -152,4 +167,21 @@ impl BagReader for McapReader {
 
         Ok(results)
     }
+}
+
+/// Converts an MCAP schema to a message definition.
+///
+/// Returns `None` if the encoding is unsupported or the schema is empty, which means that
+/// the recorder could not find the definition.
+fn to_definition(schema: &mcap::Schema) -> Option<MessageDefinition> {
+    let encoding = DefinitionEncoding::from_name(&schema.encoding)?;
+    if schema.data.is_empty() {
+        return None;
+    }
+    Some(MessageDefinition {
+        type_name: schema.name.clone(),
+        encoding,
+        // comments in the definition are not guaranteed to be valid UTF-8
+        text: String::from_utf8_lossy(&schema.data).into_owned(),
+    })
 }

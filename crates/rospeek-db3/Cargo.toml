@@ -7,3 +7,6 @@ edition = "2024"
 anyhow = "1.0.100"
 rospeek-core = { version = "0.1.0", path = "../rospeek-core" }
 rusqlite = "0.37.0"
+
+[dev-dependencies]
+tempfile = "3"

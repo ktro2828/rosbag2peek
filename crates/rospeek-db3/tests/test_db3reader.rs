@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use rospeek_core::BagReader;
+use rospeek_core::{BagReader, DefinitionEncoding};
 use rospeek_db3::Db3Reader;
 
 mod generate_db3;
@@ -37,4 +37,60 @@ fn test_read_messages() {
             b'h', b'e', b'l', b'l', b'o', 0x00, // "hello\0"
         ]
     );
+}
+
+#[test]
+fn test_message_definition() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("test.db3");
+    generate_db3::generate_test_db(&path);
+
+    // bags without the `message_definitions` table
+    let reader = Db3Reader::open(&path).unwrap();
+    assert!(
+        reader
+            .message_definition("std_msgs/msg/String")
+            .unwrap()
+            .is_none()
+    );
+
+    // same table as the one created by rosbag2_storage_sqlite3 since ROS 2 Iron
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute_batch(
+            r#"
+            CREATE TABLE message_definitions(
+                id INTEGER PRIMARY KEY,
+                topic_type TEXT NOT NULL,
+                encoding TEXT NOT NULL,
+                encoded_message_definition TEXT NOT NULL,
+                type_description_hash TEXT NOT NULL
+            );
+            INSERT INTO message_definitions VALUES
+                (1, 'std_msgs/msg/String', 'ros2msg', 'string data', ''),
+                (2, 'foo_msgs/msg/Unknown', 'unknown', '', ''),
+                (3, 'foo_msgs/msg/NonUtf8', 'ros2msg', CAST(x'23ff' AS TEXT), '');
+            "#,
+        )
+        .unwrap();
+
+    let reader = Db3Reader::open(&path).unwrap();
+    let definition = reader
+        .message_definition("std_msgs/msg/String")
+        .unwrap()
+        .unwrap();
+    assert_eq!(definition.encoding, DefinitionEncoding::Ros2Msg);
+    assert_eq!(definition.text, "string data");
+    assert!(
+        reader
+            .message_definition("foo_msgs/msg/Unknown")
+            .unwrap()
+            .is_none()
+    );
+
+    let definition = reader
+        .message_definition("foo_msgs/msg/NonUtf8")
+        .unwrap()
+        .unwrap();
+    assert_eq!(definition.text, "#\u{fffd}");
 }

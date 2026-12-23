@@ -2716,6 +2716,7 @@ dependencies = [
  "anyhow",
  "rospeek-core",
  "rusqlite",
+ "tempfile",
 ]
 
 [[package]]
@@ -2740,6 +2741,7 @@ dependencies = [
  "mcap",
  "memmap2",
  "rospeek-core",
+ "tempfile",
 ]
 
 [[package]]
