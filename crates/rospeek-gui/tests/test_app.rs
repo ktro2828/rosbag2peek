@@ -1,6 +1,7 @@
-use std::{collections::HashMap, path::Path, time::Duration};
+use std::{collections::HashMap, fs::File, path::Path, time::Duration};
 
 use anyhow::bail;
+use egui::{ViewportCommand, ViewportEvent, ViewportId};
 use egui_kittest::{Harness, kittest::Queryable};
 use rospeek_app::backend::Backend;
 use rospeek_core::{
@@ -74,7 +75,11 @@ impl Backend for FakeBackend {
             .collect())
     }
 
-    fn export(&self, _topic: &str, _format: ExportFormat, _path: &Path) -> RosPeekResult<()> {
+    /// Finishes when the file is created by the test.
+    fn export(&self, _topic: &str, _format: ExportFormat, path: &Path) -> RosPeekResult<()> {
+        while !path.exists() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
         Ok(())
     }
 
@@ -299,4 +304,94 @@ fn test_seek() {
 
     harness.key_press(egui::Key::Space);
     wait_for(&mut harness, "1.000 / 1.000 s");
+}
+
+/// Opens a bag, and starts exporting a topic.
+fn start_export(path: &Path) -> AppHarness {
+    let mut harness = open("test.mcap");
+    wait_for(&mut harness, "foo/");
+    click(&mut harness, "foo/");
+    wait_for(&mut harness, "data");
+    click(&mut harness, "data");
+    let app = harness.state_mut().as_mut().unwrap();
+    app.export(ExportFormat::Json, path.to_path_buf());
+    wait_for(&mut harness, "Exporting...");
+    harness
+}
+
+/// Requests to close the window, and returns whether it is closed.
+fn close_window(harness: &mut AppHarness) -> bool {
+    let viewport = |harness: &mut AppHarness, events| {
+        let viewports = &mut harness.input_mut().viewports;
+        viewports.entry(ViewportId::ROOT).or_default().events = events;
+    };
+    viewport(harness, vec![ViewportEvent::Close]);
+    harness.step();
+    viewport(harness, vec![]);
+    !has_command(harness, &ViewportCommand::CancelClose)
+}
+
+fn has_command(harness: &AppHarness, command: &ViewportCommand) -> bool {
+    harness.output().viewport_output[&ViewportId::ROOT]
+        .commands
+        .contains(command)
+}
+
+#[test]
+fn test_close_window_while_exporting() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("test.json");
+    let mut harness = start_export(&path);
+
+    assert!(!close_window(&mut harness));
+    wait_for(&mut harness, "Still exporting");
+    click(&mut harness, "Continue exporting");
+    harness.step();
+    assert!(harness.query_by_label("Still exporting").is_none());
+
+    // the dialog is closed when the export finishes
+    assert!(!close_window(&mut harness));
+    wait_for(&mut harness, "Still exporting");
+    File::create(&path).unwrap();
+    wait_for(&mut harness, "Exported to");
+    harness.step();
+    assert!(harness.query_by_label("Still exporting").is_none());
+    assert!(close_window(&mut harness));
+}
+
+#[test]
+fn test_quit_while_exporting() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("test.json");
+    let mut harness = start_export(&path);
+
+    assert!(!close_window(&mut harness));
+    wait_for(&mut harness, "Still exporting");
+    harness.get_by_label("Quit anyway").click();
+    let closed = (0..5).any(|_| {
+        harness.step();
+        has_command(&harness, &ViewportCommand::Close)
+    });
+    assert!(closed);
+    assert!(close_window(&mut harness));
+
+    // stop the thread
+    File::create(&path).unwrap();
+}
+
+#[test]
+fn test_open_another_bag_while_exporting() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("test.json");
+    let mut harness = start_export(&path);
+
+    let ctx = harness.ctx.clone();
+    let app = harness.state_mut().as_mut().unwrap();
+    app.open(&ctx, "another.mcap".into());
+    wait_for(&mut harness, "foo/");
+    assert!(!close_window(&mut harness));
+
+    File::create(&path).unwrap();
+    wait_for(&mut harness, "Exported to");
+    assert!(close_window(&mut harness));
 }

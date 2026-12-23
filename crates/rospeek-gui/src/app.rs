@@ -1,8 +1,8 @@
 use std::{marker::PhantomData, path::PathBuf, sync::Arc};
 
 use egui::{
-    Align, Align2, CentralPanel, Color32, Context, Frame, Id, Key, LayerId, Layout, Margin, Order,
-    RichText, SidePanel, TextStyle, TextureHandle, TopBottomPanel, Ui,
+    Align, Align2, CentralPanel, Color32, Context, Frame, Id, Key, LayerId, Layout, Margin, Modal,
+    Order, RichText, SidePanel, TextStyle, TextureHandle, TopBottomPanel, Ui, ViewportCommand,
 };
 use rfd::FileDialog;
 use rospeek_app::{
@@ -39,6 +39,15 @@ enum Notice {
     Error(String),
 }
 
+/// Whether the window can be closed during an export.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum QuitState {
+    Running,
+    /// The user is asked whether to quit.
+    Confirming,
+    Confirmed,
+}
+
 pub struct App<B: Backend + 'static> {
     worker: Option<Worker>,
     /// Bag being opened by the worker.
@@ -50,8 +59,11 @@ pub struct App<B: Backend + 'static> {
     view_options: ViewOptions,
     plot: PlotPanel,
     timeline: TimelinePanel,
-    /// Number of running exports.
+    /// Number of running exports, including the ones of closed bags.
     exporting: usize,
+    /// Workers of closed bags, which are kept to receive the results of exports.
+    closed_workers: Vec<Worker>,
+    quit: QuitState,
     notice: Option<Notice>,
     icon: Option<TextureHandle>,
     backend: PhantomData<B>,
@@ -85,6 +97,8 @@ impl<B: Backend + 'static> App<B> {
             plot: PlotPanel::default(),
             timeline: TimelinePanel::default(),
             exporting: 0,
+            closed_workers: Vec::new(),
+            quit: QuitState::Running,
             notice: None,
             icon,
             backend: PhantomData,
@@ -93,6 +107,9 @@ impl<B: Backend + 'static> App<B> {
 
     /// Opens a bag file in the background. The current one is closed.
     pub fn open(&mut self, ctx: &Context, path: PathBuf) {
+        if self.exporting > 0 {
+            self.closed_workers.extend(self.worker.take());
+        }
         let repaint = ctx.clone();
         self.worker = Some(Worker::open::<B>(
             path.clone(),
@@ -105,7 +122,6 @@ impl<B: Backend + 'static> App<B> {
         self.plot = PlotPanel::default();
         self.timeline = TimelinePanel::default();
         self.view_options.follow = false;
-        self.exporting = 0;
         self.notice = None;
     }
 
@@ -161,19 +177,26 @@ impl<B: Backend + 'static> App<B> {
         }
     }
 
-    fn export(&mut self, format: ExportFormat) {
+    fn export_dialog(&mut self, format: ExportFormat) {
+        let Some(selection) = &self.selection else {
+            return;
+        };
+        if let Some(path) = FileDialog::new()
+            .add_filter(format.extension(), &[format.extension()])
+            .set_file_name(format.file_name(&selection.topic.name))
+            .save_file()
+        {
+            self.export(format, path);
+        }
+    }
+
+    /// Exports the selected topic to a file in the background.
+    pub fn export(&mut self, format: ExportFormat, path: PathBuf) {
         let (Some(selection), Some(worker)) = (&self.selection, &self.worker) else {
             return;
         };
-        let topic = selection.topic.name.clone();
-        if let Some(path) = FileDialog::new()
-            .add_filter(format.extension(), &[format.extension()])
-            .set_file_name(format.file_name(&topic))
-            .save_file()
-        {
-            worker.export::<B>(topic, format, path);
-            self.exporting += 1;
-        }
+        worker.export::<B>(selection.topic.name.clone(), format, path);
+        self.exporting += 1;
     }
 
     fn add_plot(&mut self, path: String) {
@@ -226,14 +249,65 @@ impl<B: Backend + 'static> App<B> {
                     }
                 }
                 Event::Timeline(timeline) => self.timeline.playback.set_timeline(timeline),
-                Event::Exported(result) => {
-                    self.exporting -= 1;
-                    self.notice = Some(match result {
-                        Ok(path) => Notice::Info(format!("Exported to {}", path.display())),
-                        Err(e) => Notice::Error(format!("Failed to export: {e}")),
-                    });
-                }
+                Event::Exported(result) => self.finish_export(result),
             }
+        }
+
+        let closed: Vec<_> = self
+            .closed_workers
+            .iter()
+            .flat_map(|worker| std::iter::from_fn(|| worker.poll()))
+            .collect();
+        for event in closed {
+            if let Event::Exported(result) = event {
+                self.finish_export(result);
+            }
+        }
+        if self.exporting == 0 {
+            self.closed_workers.clear();
+        }
+    }
+
+    fn finish_export(&mut self, result: Result<PathBuf, String>) {
+        self.exporting -= 1;
+        self.notice = Some(match result {
+            Ok(path) => Notice::Info(format!("Exported to {}", path.display())),
+            Err(e) => Notice::Error(format!("Failed to export: {e}")),
+        });
+    }
+
+    /// Asks before closing the window if a file would be left incomplete.
+    fn confirm_quit(&mut self, ctx: &Context) {
+        if self.exporting == 0 {
+            self.quit = QuitState::Running;
+            return;
+        }
+        if self.quit != QuitState::Confirmed && ctx.input(|i| i.viewport().close_requested()) {
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            self.quit = QuitState::Confirming;
+        }
+        if self.quit != QuitState::Confirming {
+            return;
+        }
+
+        let modal = Modal::new(Id::new("confirm_quit")).show(ctx, |ui| {
+            ui.set_width(320.0);
+            ui.heading("Still exporting");
+            ui.add_space(4.0);
+            ui.label("The file will be left incomplete if you quit now.");
+            ui.add_space(12.0);
+            ui.horizontal(|ui| {
+                if ui.button("Continue exporting").clicked() {
+                    self.quit = QuitState::Running;
+                }
+                if ui.button("Quit anyway").clicked() {
+                    self.quit = QuitState::Confirmed;
+                    ui.ctx().send_viewport_cmd(ViewportCommand::Close);
+                }
+            });
+        });
+        if modal.should_close() && self.quit == QuitState::Confirming {
+            self.quit = QuitState::Running;
         }
     }
 
@@ -331,6 +405,8 @@ impl<B: Backend + 'static> App<B> {
 
         CentralPanel::default().show(ctx, |ui| self.ui_center(ui));
 
+        self.confirm_quit(ctx);
+
         if ctx.input(|i| !i.raw.hovered_files.is_empty()) {
             show_drop_overlay(ctx);
         }
@@ -376,7 +452,7 @@ impl<B: Backend + 'static> App<B> {
         if let Some(selection) = &mut self.selection {
             match messages::show(ui, selection, &mut self.view_options) {
                 Some(Action::LoadPage { offset, limit }) => self.browse_page(offset, limit),
-                Some(Action::Export(format)) => self.export(format),
+                Some(Action::Export(format)) => self.export_dialog(format),
                 Some(Action::Plot(path)) => self.add_plot(path),
                 None => {}
             }
