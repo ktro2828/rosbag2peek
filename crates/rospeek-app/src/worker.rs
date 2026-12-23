@@ -3,10 +3,9 @@
 use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
 use crossbeam_channel::{Receiver, Sender, unbounded};
-use egui::Context;
 use rospeek_core::{BagStats, ExportFormat, RawMessage, RosPeekResult, SchemaSet, Topic};
 
-use crate::{backend::Backend, panels::timeline::Timeline};
+use crate::{backend::Backend, timeline::Timeline};
 
 /// Request to read messages of a topic.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,6 +46,9 @@ pub enum Event {
     Timeline(Result<Timeline, String>),
 }
 
+/// Function called from other threads when an event is ready, such as to request drawing.
+pub type Notify = Arc<dyn Fn() + Send + Sync>;
+
 /// Handle of the thread, which stops when this is dropped.
 pub struct Worker {
     path: PathBuf,
@@ -54,11 +56,12 @@ pub struct Worker {
     events: Receiver<Event>,
     /// Sender for the threads other than the one for requests.
     event_tx: Sender<Event>,
+    notify: Notify,
 }
 
 impl Worker {
     /// Starts the thread and opens a bag in it.
-    pub fn open<B: Backend + 'static>(ctx: &Context, path: PathBuf) -> Self {
+    pub fn open<B: Backend + 'static>(path: PathBuf, notify: Notify) -> Self {
         let (request_tx, requests) = unbounded();
         let (event_tx, event_rx) = unbounded();
         let worker = Self {
@@ -66,13 +69,13 @@ impl Worker {
             requests: request_tx,
             events: event_rx,
             event_tx: event_tx.clone(),
+            notify: notify.clone(),
         };
 
-        let ctx = ctx.clone();
         std::thread::spawn(move || {
             let send = |event| {
                 let sent = event_tx.send(event).is_ok();
-                ctx.request_repaint();
+                notify();
                 sent
             };
 
@@ -99,12 +102,11 @@ impl Worker {
     /// Exports a topic in another thread, so that messages can be browsed in the meantime.
     pub fn export<B: Backend + 'static>(
         &self,
-        ctx: &Context,
         topic: String,
         format: ExportFormat,
         destination: PathBuf,
     ) {
-        self.spawn(ctx, move |bag| {
+        self.spawn(move |bag| {
             let result = B::open(bag)
                 .and_then(|backend| backend.export(&topic, format, &destination))
                 .map(|()| destination);
@@ -113,8 +115,8 @@ impl Worker {
     }
 
     /// Reads a numeric field of all messages in another thread.
-    pub fn load_series<B: Backend + 'static>(&self, ctx: &Context, key: SeriesKey) {
-        self.spawn(ctx, move |bag| {
+    pub fn load_series<B: Backend + 'static>(&self, key: SeriesKey) {
+        self.spawn(move |bag| {
             let values = B::open(bag).and_then(|backend| backend.series(&key.topic, &key.path));
             Event::Series {
                 key,
@@ -124,8 +126,8 @@ impl Worker {
     }
 
     /// Reads the time of all messages in another thread.
-    pub fn load_timeline<B: Backend + 'static>(&self, ctx: &Context) {
-        self.spawn(ctx, move |bag| {
+    pub fn load_timeline<B: Backend + 'static>(&self) {
+        self.spawn(move |bag| {
             let timeline = B::open(bag).and_then(|backend| {
                 let stats = backend.stats();
                 Ok(Timeline::new(
@@ -139,11 +141,12 @@ impl Worker {
     }
 
     /// Runs a task that opens the bag by itself, so that it does not block page requests.
-    fn spawn(&self, ctx: &Context, task: impl FnOnce(PathBuf) -> Event + Send + 'static) {
-        let (bag, events, ctx) = (self.path.clone(), self.event_tx.clone(), ctx.clone());
+    fn spawn(&self, task: impl FnOnce(PathBuf) -> Event + Send + 'static) {
+        let (bag, events) = (self.path.clone(), self.event_tx.clone());
+        let notify = self.notify.clone();
         std::thread::spawn(move || {
             let _ = events.send(task(bag));
-            ctx.request_repaint();
+            notify();
         });
     }
 

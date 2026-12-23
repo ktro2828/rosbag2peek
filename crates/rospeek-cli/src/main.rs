@@ -1,8 +1,8 @@
 mod command;
 
 use clap::Parser;
+use rospeek_app::backend::create_reader;
 use rospeek_core::{ExportFormat, RosPeekResult, export_topic};
-use rospeek_gui::{create_reader, spawn_app};
 use std::{collections::BTreeMap, path::Path};
 
 use crate::command::{Command, DumpFormat};
@@ -89,7 +89,8 @@ fn main() -> RosPeekResult<()> {
             )?;
             println!("✨Success to save {format:?} to: {filename}");
         }
-        Command::App { bag } => spawn_app(bag)?,
+        #[cfg(feature = "gui")]
+        Command::App { bag } => rospeek_gui::spawn_app(bag)?,
     }
 
     Ok(())

@@ -3,12 +3,15 @@ name = "rospeek-cli"
 version = "0.1.0"
 edition = "2024"
 
+[features]
+default = ["gui"]
+gui = ["dep:rospeek-gui"]
+
 [dependencies]
 clap = { version = "4.5.42", features = ["derive"] }
+rospeek-app = { version = "0.1.0", path = "../rospeek-app" }
 rospeek-core = { version = "0.1.0", path = "../rospeek-core" }
-rospeek-db3 = { version = "0.1.0", path = "../rospeek-db3" }
-rospeek-gui = { version = "0.1.0", path = "../rospeek-gui" }
-rospeek-mcap = { version = "0.1.0", path = "../rospeek-mcap" }
+rospeek-gui = { version = "0.1.0", path = "../rospeek-gui", optional = true }
 
 [[bin]]
 name = "rospeek"

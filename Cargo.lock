@@ -2781,14 +2781,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "rospeek-app"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "crossbeam-channel",
+ "rospeek-core",
+ "rospeek-db3",
+ "rospeek-mcap",
+ "serde_json",
+]
+
+[[package]]
 name = "rospeek-cli"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "rospeek-app",
  "rospeek-core",
- "rospeek-db3",
  "rospeek-gui",
- "rospeek-mcap",
 ]
 
 [[package]]
@@ -2819,15 +2830,13 @@ name = "rospeek-gui"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "crossbeam-channel",
  "eframe",
  "egui",
  "egui_kittest",
  "egui_plot",
  "rfd",
+ "rospeek-app",
  "rospeek-core",
- "rospeek-db3",
- "rospeek-mcap",
  "serde_json",
 ]
 

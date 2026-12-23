@@ -1,17 +1,15 @@
-use std::{cell::OnceCell, collections::HashMap, sync::Arc};
-
 use egui::{
     Button, ComboBox, RichText, ScrollArea, Spinner, TextEdit, Ui,
     collapsing_header::CollapsingState,
 };
-use rospeek_core::{CdrDecoder, ExportFormat, RawMessage, SchemaSet, Topic, ns_to_iso};
-use serde_json::Value;
-
-use super::tree;
-use crate::{
-    theme::format_count,
+use rospeek_app::{
+    format::{dump_bytes, format_count, format_time},
+    selection::{Decoded, DecodedMessages, Selection},
     worker::{Page, PageRequest},
 };
+use rospeek_core::{ExportFormat, RawMessage};
+
+use super::tree;
 
 const PAGE_SIZES: [usize; 4] = [50, 100, 200, 500];
 /// Maximum number of lines to show bytes.
@@ -44,83 +42,6 @@ pub enum Action {
     Export(ExportFormat),
     /// Plot the field at the path.
     Plot(String),
-}
-
-/// Decoded message, which is expensive to make in every frame.
-struct Decoded {
-    value: Value,
-    /// Text made when it is necessary for the first time.
-    json: OnceCell<String>,
-}
-
-impl Decoded {
-    fn json(&self) -> &str {
-        self.json
-            .get_or_init(|| serde_json::to_string_pretty(&self.value).unwrap_or_default())
-    }
-}
-
-/// State of the selected topic.
-pub struct Selection {
-    pub index: usize,
-    pub topic: Topic,
-    /// Requested page, which can be different from the shown one while loading.
-    pub request: PageRequest,
-    /// Offset of the message at the cursor of the timeline.
-    pub current: Option<usize>,
-    page: Option<Page>,
-    /// Messages of the page that have been shown, by the index in the page.
-    decoded: HashMap<usize, Result<Decoded, String>>,
-}
-
-impl Selection {
-    pub fn new(index: usize, topic: Topic, limit: usize) -> Self {
-        let request = PageRequest {
-            topic: topic.name.clone(),
-            type_name: topic.type_name.clone(),
-            offset: 0,
-            limit,
-        };
-        Self {
-            index,
-            topic,
-            request,
-            current: None,
-            page: None,
-            decoded: HashMap::new(),
-        }
-    }
-
-    pub fn set_page(&mut self, page: Page) {
-        self.page = Some(page);
-        self.decoded.clear();
-    }
-
-    pub fn is_loading(&self) -> bool {
-        self.page
-            .as_ref()
-            .is_none_or(|page| page.request != self.request)
-    }
-
-    /// Returns the offset of the page to request for the message at the cursor, or `None` if the
-    /// requested page is enough.
-    ///
-    /// The next page is requested before the end of the page, because reading takes time and the
-    /// playback should not wait for it.
-    pub fn offset_to_follow(&self) -> Option<usize> {
-        let current = self.current?;
-        let PageRequest { offset, limit, .. } = self.request;
-        let margin = limit / 4;
-
-        let end = offset + limit;
-        let near_end = current + margin >= end && end < self.topic.count as usize;
-        (current < offset || current >= end || near_end).then(|| current / margin * margin)
-    }
-
-    /// Returns the offset of the last page.
-    pub fn last_offset(&self) -> usize {
-        (self.topic.count as usize).saturating_sub(1) / self.request.limit * self.request.limit
-    }
 }
 
 /// Shows messages and returns the requested operation.
@@ -264,7 +185,7 @@ fn show_messages(
     ui: &mut Ui,
     page: &Page,
     messages: &[RawMessage],
-    decoded: &mut HashMap<usize, Result<Decoded, String>>,
+    decoded: &mut DecodedMessages,
     options: &ViewOptions,
 ) -> Option<String> {
     let mut plot = None;
@@ -285,7 +206,7 @@ fn show_messages(
                     let label = ui.selectable_label(state.is_open(), to_title(index, message));
                     ui.weak(format!("{} bytes", format_count(message.data.len() as u64)));
                     if state.is_open() && options.mode != ViewMode::Bytes {
-                        show_copy_button(ui, get_decoded(decoded, i, page, message));
+                        show_copy_button(ui, decoded.get(i, page, message));
                     }
                     label.clicked()
                 });
@@ -307,7 +228,7 @@ fn show_current(
     ui: &mut Ui,
     page: &Page,
     messages: &[RawMessage],
-    decoded: &mut HashMap<usize, Result<Decoded, String>>,
+    decoded: &mut DecodedMessages,
     options: &ViewOptions,
     current: Option<usize>,
 ) -> Option<String> {
@@ -323,13 +244,13 @@ fn show_current(
         .min(messages.len() - 1);
     let message = &messages[i];
     // others will not be shown again soon
-    decoded.retain(|index, _| *index == i);
+    decoded.keep_only(i);
 
     ui.horizontal(|ui| {
         ui.strong(to_title(page.request.offset + i, message));
         ui.weak(format!("{} bytes", format_count(message.data.len() as u64)));
         if options.mode != ViewMode::Bytes {
-            show_copy_button(ui, get_decoded(decoded, i, page, message));
+            show_copy_button(ui, decoded.get(i, page, message));
         }
     });
     ScrollArea::vertical()
@@ -368,14 +289,14 @@ fn show_body(
     page: &Page,
     message: &RawMessage,
     index: usize,
-    decoded: &mut HashMap<usize, Result<Decoded, String>>,
+    decoded: &mut DecodedMessages,
     options: &ViewOptions,
 ) -> Option<String> {
     if options.mode == ViewMode::Bytes {
         show_code(ui, &dump_bytes(&message.data, MAX_BYTE_LINES));
         return None;
     }
-    match get_decoded(decoded, index, page, message) {
+    match decoded.get(index, page, message) {
         Ok(decoded) if options.mode == ViewMode::Tree => {
             return tree::show(ui, &decoded.value, &options.query.trim().to_lowercase());
         }
@@ -387,30 +308,6 @@ fn show_body(
     None
 }
 
-/// Returns the decoded message, which is decoded only at the first time.
-fn get_decoded<'a>(
-    decoded: &'a mut HashMap<usize, Result<Decoded, String>>,
-    index: usize,
-    page: &Page,
-    message: &RawMessage,
-) -> &'a Result<Decoded, String> {
-    decoded
-        .entry(index)
-        .or_insert_with(|| decode(&page.schemas, &message.data))
-}
-
-fn decode(schemas: &Result<Arc<SchemaSet>, String>, data: &[u8]) -> Result<Decoded, String> {
-    let schemas = schemas.as_ref().map_err(String::clone)?;
-    let value = CdrDecoder::from_schemas(schemas)
-        .reset(data)
-        .decode(schemas.root())
-        .map_err(|e| format!("Failed to decode: {e:#}"))?;
-    Ok(Decoded {
-        value,
-        json: OnceCell::new(),
-    })
-}
-
 fn show_code(ui: &mut Ui, mut text: &str) {
     ui.add(
         TextEdit::multiline(&mut text)
@@ -418,85 +315,4 @@ fn show_code(ui: &mut Ui, mut text: &str) {
             .desired_rows(1)
             .desired_width(f32::INFINITY),
     );
-}
-
-/// Formats nanoseconds since the Unix epoch in milliseconds.
-fn format_time(ns: u64) -> String {
-    format!("{}.{:03}", ns_to_iso(ns), ns / 1_000_000 % 1000)
-}
-
-/// Converts bytes to string representation.
-fn dump_bytes(bytes: &[u8], max_line: usize) -> String {
-    const CHUNK_SIZE: usize = 16;
-    let mut out = String::new();
-    for (line_idx, chunk) in bytes.chunks(CHUNK_SIZE).enumerate() {
-        if line_idx >= max_line {
-            out.push_str("...");
-            break;
-        }
-
-        // offset
-        out.push_str(&format!("{:08x}: ", line_idx * CHUNK_SIZE));
-
-        // hex (push separator per 4-bytes)
-        for i in 0..CHUNK_SIZE {
-            if i > 0 && i % 4 == 0 {
-                out.push_str("| ");
-            }
-
-            if let Some(byte) = chunk.get(i) {
-                out.push_str(&format!("{byte:02x} "));
-            } else {
-                out.push_str("   ");
-            }
-        }
-
-        // ascii
-        out.push(' ');
-        for b in chunk {
-            let c = if b.is_ascii_graphic() {
-                *b as char
-            } else {
-                '.'
-            };
-            out.push(c);
-        }
-        out.push('\n');
-    }
-    out
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_offset_to_follow() {
-        let topic = Topic {
-            id: 0,
-            name: "/foo".to_string(),
-            type_name: "foo_msgs/msg/Foo".to_string(),
-            count: 230,
-            serialization_format: "cdr".to_string(),
-            offered_qos_profiles: None,
-        };
-        let mut selection = Selection::new(0, topic, 100);
-        assert_eq!(selection.offset_to_follow(), None);
-
-        // the next page includes the current message, and is requested before the end
-        for (offset, current, expected) in [
-            (0, 0, None),
-            (0, 74, None),
-            (0, 75, Some(75)),
-            (75, 80, None),
-            (0, 180, Some(175)),
-            (100, 30, Some(25)),
-            // there are no more messages
-            (150, 229, None),
-        ] {
-            selection.request.offset = offset;
-            selection.current = Some(current);
-            assert_eq!(selection.offset_to_follow(), expected, "{offset} {current}");
-        }
-    }
 }
