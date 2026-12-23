@@ -72,6 +72,22 @@ pub fn card(ui: &Ui) -> Frame {
         .inner_margin(Margin::same(10))
 }
 
+/// Returns the color of a JSON value according to its type.
+pub fn value_color(ui: &Ui, value: &serde_json::Value) -> Color32 {
+    use serde_json::Value;
+
+    let dark = ui.visuals().dark_mode;
+    match (value, dark) {
+        (Value::Number(_), false) => Color32::from_rgb(0x1b, 0x64, 0xbe),
+        (Value::Number(_), true) => Color32::from_rgb(0x84, 0xb9, 0xf3),
+        (Value::String(_), false) => Color32::from_rgb(0x00, 0x70, 0x58),
+        (Value::String(_), true) => Color32::from_rgb(0x7d, 0xd8, 0xd4),
+        (Value::Bool(_), false) => Color32::from_rgb(0xb0, 0x45, 0x10),
+        (Value::Bool(_), true) => Color32::from_rgb(0xf5, 0xa0, 0x70),
+        _ => ui.visuals().weak_text_color(),
+    }
+}
+
 /// Returns the button for the main action.
 pub fn primary_button(text: &str) -> Button<'_> {
     Button::new(RichText::new(text).color(Color32::WHITE).strong()).fill(VIOLET)

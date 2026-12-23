@@ -2816,6 +2816,7 @@ dependencies = [
  "rospeek-core",
  "rospeek-db3",
  "rospeek-mcap",
+ "serde_json",
 ]
 
 [[package]]

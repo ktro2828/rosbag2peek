@@ -5,12 +5,12 @@ use egui::{
     RichText, SidePanel, TextStyle, TextureHandle, TopBottomPanel, Ui,
 };
 use rfd::FileDialog;
-use rospeek_core::{BagStats, Topic};
+use rospeek_core::{BagStats, ExportFormat, Topic};
 
 use crate::{
     backend::Backend,
     panels::{
-        messages::{self, Selection, ViewMode},
+        messages::{self, Action, Selection, ViewMode, ViewOptions},
         overview,
         topics::{self, TopicTree},
     },
@@ -26,6 +26,12 @@ struct Bag {
     tree: TopicTree,
 }
 
+/// Result shown until it is dismissed.
+enum Notice {
+    Info(String),
+    Error(String),
+}
+
 pub struct App<B: Backend + 'static> {
     worker: Option<Worker>,
     /// Bag being opened by the worker.
@@ -34,8 +40,10 @@ pub struct App<B: Backend + 'static> {
     selection: Option<Selection>,
     topic_filter: String,
     page_size: usize,
-    view_mode: ViewMode,
-    error: Option<String>,
+    view_options: ViewOptions,
+    /// Number of running exports.
+    exporting: usize,
+    notice: Option<Notice>,
     icon: Option<TextureHandle>,
     backend: PhantomData<B>,
 }
@@ -59,8 +67,12 @@ impl<B: Backend + 'static> App<B> {
             selection: None,
             topic_filter: String::new(),
             page_size: DEFAULT_PAGE_SIZE,
-            view_mode: ViewMode::Json,
-            error: None,
+            view_options: ViewOptions {
+                mode: ViewMode::Tree,
+                query: String::new(),
+            },
+            exporting: 0,
+            notice: None,
             icon,
             backend: PhantomData,
         }
@@ -73,7 +85,8 @@ impl<B: Backend + 'static> App<B> {
         self.bag = None;
         self.selection = None;
         self.topic_filter.clear();
-        self.error = None;
+        self.exporting = 0;
+        self.notice = None;
     }
 
     fn open_dialog(&mut self, ctx: &Context) {
@@ -102,6 +115,21 @@ impl<B: Backend + 'static> App<B> {
         }
     }
 
+    fn export(&mut self, ctx: &Context, format: ExportFormat) {
+        let (Some(selection), Some(worker)) = (&self.selection, &self.worker) else {
+            return;
+        };
+        let topic = selection.topic.name.clone();
+        if let Some(path) = FileDialog::new()
+            .add_filter(format.extension(), &[format.extension()])
+            .set_file_name(format.file_name(&topic))
+            .save_file()
+        {
+            worker.export::<B>(ctx, topic, format, path);
+            self.exporting += 1;
+        }
+    }
+
     fn handle_events(&mut self) {
         while let Some(event) = self.worker.as_ref().and_then(Worker::poll) {
             match event {
@@ -115,15 +143,25 @@ impl<B: Backend + 'static> App<B> {
                 }
                 Event::OpenFailed(e) => {
                     let path = self.opening.take().unwrap_or_default();
-                    self.error = Some(format!("Failed to open {}: {e}", path.display()));
+                    self.notice = Some(Notice::Error(format!(
+                        "Failed to open {}: {e}",
+                        path.display()
+                    )));
                 }
                 Event::Page(page) => {
                     // the latest page is shown even if it is not the requested one yet
                     if let Some(selection) = &mut self.selection
                         && selection.request.topic == page.request.topic
                     {
-                        selection.page = Some(page);
+                        selection.set_page(page);
                     }
+                }
+                Event::Exported(result) => {
+                    self.exporting -= 1;
+                    self.notice = Some(match result {
+                        Ok(path) => Notice::Info(format!("Exported to {}", path.display())),
+                        Err(e) => Notice::Error(format!("Failed to export: {e}")),
+                    });
                 }
             }
         }
@@ -208,26 +246,32 @@ impl<B: Backend + 'static> App<B> {
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 egui::widgets::global_theme_preference_switch(ui);
+                if self.exporting > 0 {
+                    ui.label("Exporting...");
+                    ui.spinner();
+                }
             });
         });
 
-        if let Some(error) = self.error.clone() {
-            ui.horizontal(|ui| {
-                if ui.small_button("✖").on_hover_text("Dismiss").clicked() {
-                    self.error = None;
-                }
-                ui.add(
-                    egui::Label::new(RichText::new(error).color(ui.visuals().error_fg_color))
-                        .wrap(),
-                );
-            });
-        }
+        let (text, color) = match &self.notice {
+            Some(Notice::Info(text)) => (text.clone(), ui.visuals().text_color()),
+            Some(Notice::Error(text)) => (text.clone(), ui.visuals().error_fg_color),
+            None => return,
+        };
+        ui.horizontal(|ui| {
+            if ui.small_button("✖").on_hover_text("Dismiss").clicked() {
+                self.notice = None;
+            }
+            ui.add(egui::Label::new(RichText::new(text).color(color)).wrap());
+        });
     }
 
     fn ui_center(&mut self, ui: &mut Ui) {
-        if let Some(selection) = &self.selection {
-            if let Some((offset, limit)) = messages::show(ui, selection, &mut self.view_mode) {
-                self.request_page(offset, limit);
+        if let Some(selection) = &mut self.selection {
+            match messages::show(ui, selection, &mut self.view_options) {
+                Some(Action::LoadPage { offset, limit }) => self.request_page(offset, limit),
+                Some(Action::Export(format)) => self.export(ui.ctx(), format),
+                None => {}
             }
         } else if self.bag.is_some() {
             ui.centered_and_justified(|ui| ui.weak("Select a topic on the left."));
