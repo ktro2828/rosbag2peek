@@ -1,398 +1,280 @@
-use crossbeam_channel as channel;
-use egui::{RichText, collapsing_header::CollapsingState};
-use rfd::FileDialog;
-use rospeek_core::{
-    CdrDecoder, MessageSchema, RawMessage, SchemaSet, Topic, ns_to_iso, try_decode_binary,
+use std::{marker::PhantomData, path::PathBuf};
+
+use egui::{
+    Align, Align2, CentralPanel, Color32, Context, Frame, Id, Key, LayerId, Layout, Margin, Order,
+    RichText, SidePanel, TextStyle, TextureHandle, TopBottomPanel, Ui,
 };
-use std::{path::PathBuf, sync::Arc};
+use rfd::FileDialog;
+use rospeek_core::{BagStats, Topic};
 
-use crate::backend::Backend;
+use crate::{
+    backend::Backend,
+    panels::{
+        messages::{self, Selection, ViewMode},
+        overview,
+        topics::{self, TopicTree},
+    },
+    theme,
+    worker::{Event, Worker},
+};
 
-#[derive(Debug)]
-enum Command {
-    LoadSchema {
-        topic: String,
-        type_name: String,
-    },
-    LoadTopic {
-        name: String,
-        offset: usize,
-        limit: usize,
-    },
-}
+const DEFAULT_PAGE_SIZE: usize = 100;
 
-#[derive(Debug)]
-enum Event {
-    Topics(Vec<Topic>),
-    Schema {
-        topic: String,
-        schemas: Result<SchemaSet, String>,
-    },
-    Page {
-        topic: String,
-        offset: usize,
-        msgs: Vec<RawMessage>,
-    },
-    Error(String),
-}
-
-#[derive(Debug, PartialEq, Eq)]
-enum ViewMode {
-    Auto,
-    Bytes,
-    Json,
+struct Bag {
+    stats: BagStats,
+    topics: Vec<Topic>,
+    tree: TopicTree,
 }
 
 pub struct App<B: Backend + 'static> {
-    backend: Option<Arc<B>>,
-    bag_path: Option<PathBuf>,
-    topics: Vec<Topic>,
+    worker: Option<Worker>,
+    /// Bag being opened by the worker.
+    opening: Option<PathBuf>,
+    bag: Option<Bag>,
+    selection: Option<Selection>,
     topic_filter: String,
-    current_schema: Option<Result<SchemaSet, String>>,
-    current_topic: Option<String>,
-    page_offset: usize,
     page_size: usize,
-    page: Vec<RawMessage>,
     view_mode: ViewMode,
-    // backend workers
-    tx: channel::Sender<Command>,
-    rx: channel::Receiver<Event>,
+    error: Option<String>,
+    icon: Option<TextureHandle>,
+    backend: PhantomData<B>,
 }
 
 impl<B: Backend + 'static> App<B> {
-    pub fn new(_cc: &eframe::CreationContext<'_>) -> Self {
-        let (txc, rxc) = channel::unbounded::<Command>();
-        let (txe, rxe) = channel::unbounded::<Event>();
+    pub fn new(ctx: &Context) -> Self {
+        theme::apply(ctx);
 
-        // worker thread starts empty; will be (re)created when a bag is opened
-        std::thread::spawn(move || {
-            // idle loop; wait for commands until a real backend is provided after open
-            while let Ok(_cmd) = rxc.recv() {
-                let _ = txe.send(Event::Error("No bag opened".into()));
-            }
-        });
+        let icon = eframe::icon_data::from_png_bytes(crate::ICON)
+            .ok()
+            .map(|icon| {
+                let size = [icon.width as usize, icon.height as usize];
+                let image = egui::ColorImage::from_rgba_unmultiplied(size, &icon.rgba);
+                ctx.load_texture("icon", image, Default::default())
+            });
 
         Self {
-            backend: None,
-            bag_path: None,
-            topics: Vec::new(),
+            worker: None,
+            opening: None,
+            bag: None,
+            selection: None,
             topic_filter: String::new(),
-            current_schema: None,
-            current_topic: None,
-            page_offset: 0,
-            page_size: 200,
-            page: Vec::new(),
-            view_mode: ViewMode::Auto,
-            tx: txc,
-            rx: rxe,
+            page_size: DEFAULT_PAGE_SIZE,
+            view_mode: ViewMode::Json,
+            error: None,
+            icon,
+            backend: PhantomData,
         }
     }
 
-    /// Open a ROS 2 bag file.
-    fn open(&mut self) {
+    /// Opens a bag file in the background. The current one is closed.
+    pub fn open(&mut self, ctx: &Context, path: PathBuf) {
+        self.worker = Some(Worker::open::<B>(ctx, path.clone()));
+        self.opening = Some(path);
+        self.bag = None;
+        self.selection = None;
+        self.topic_filter.clear();
+        self.error = None;
+    }
+
+    fn open_dialog(&mut self, ctx: &Context) {
         if let Some(path) = FileDialog::new()
             .add_filter("ROS 2 bag", &["db3", "mcap"])
             .pick_file()
         {
-            match B::open(&path) {
-                Ok(backend) => {
-                    let backend = Arc::new(backend);
-                    let topics = backend.topics().unwrap_or_default();
+            self.open(ctx, path);
+        }
+    }
 
-                    // Rebuild worker bound to this backend
-                    let (txc, rxc) = channel::unbounded::<Command>();
-                    let (txe, rxe) = channel::unbounded::<Event>();
+    fn select_topic(&mut self, index: usize) {
+        if let (Some(bag), Some(worker)) = (&self.bag, &self.worker) {
+            let selection = Selection::new(index, bag.topics[index].clone(), self.page_size);
+            worker.request(selection.request.clone());
+            self.selection = Some(selection);
+        }
+    }
 
-                    // let worker bound to this backend
-                    let bend = backend.clone();
-                    let tmp_topics = topics.clone().into_iter().collect::<Vec<_>>();
-                    std::thread::spawn(move || {
-                        let _ = txe.send(Event::Topics(tmp_topics));
-                        while let Ok(cmd) = rxc.recv() {
-                            match cmd {
-                                Command::LoadSchema { topic, type_name } => {
-                                    let _ = txe.send(Event::Schema {
-                                        topic,
-                                        schemas: bend
-                                            .schemas(&type_name)
-                                            .map_err(|e| format!("{e:#}")),
-                                    });
-                                }
-                                Command::LoadTopic {
-                                    name,
-                                    offset,
-                                    limit,
-                                } => match bend.read_messages(&name, None, limit, Some(offset)) {
-                                    Ok(msgs) => {
-                                        let _ = txe.send(Event::Page {
-                                            topic: name,
-                                            offset,
-                                            msgs,
-                                        });
-                                    }
-                                    Err(e) => {
-                                        let _ = txe.send(Event::Error(e.to_string()));
-                                    }
-                                },
-                            }
-                        }
+    fn request_page(&mut self, offset: usize, limit: usize) {
+        if let (Some(selection), Some(worker)) = (&mut self.selection, &self.worker) {
+            self.page_size = limit;
+            selection.request.offset = offset;
+            selection.request.limit = limit;
+            worker.request(selection.request.clone());
+        }
+    }
+
+    fn handle_events(&mut self) {
+        while let Some(event) = self.worker.as_ref().and_then(Worker::poll) {
+            match event {
+                Event::Opened { stats, topics } => {
+                    self.opening = None;
+                    self.bag = Some(Bag {
+                        stats,
+                        tree: TopicTree::new(&topics),
+                        topics,
                     });
-
-                    self.backend = Some(backend);
-                    self.bag_path = Some(path);
-                    self.topics = topics;
-                    self.current_schema = None;
-                    self.current_topic = None;
-                    self.page_offset = 0;
-                    self.page.clear();
-                    self.tx = txc;
-                    self.rx = rxe;
                 }
-                Err(e) => {
-                    self.backend = None;
-                    self.bag_path = None;
-                    self.topics.clear();
-                    self.current_schema = None;
-                    self.current_topic = None;
-                    self.page_offset = 0;
-                    egui::PopupCloseBehavior::default();
-                    eprintln!("Open failed: {e:?}")
+                Event::OpenFailed(e) => {
+                    let path = self.opening.take().unwrap_or_default();
+                    self.error = Some(format!("Failed to open {}: {e}", path.display()));
+                }
+                Event::Page(page) => {
+                    // the latest page is shown even if it is not the requested one yet
+                    if let Some(selection) = &mut self.selection
+                        && selection.request.topic == page.request.topic
+                    {
+                        selection.page = Some(page);
+                    }
                 }
             }
         }
     }
 
-    /// Performs UI operations related to topics.
-    fn ui_topics(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            ui.label("Topic Filter");
-            ui.text_edit_singleline(&mut self.topic_filter);
-        });
-        ui.separator();
-
-        let filter = self.topic_filter.to_lowercase();
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            for topic in self.topics.iter() {
-                if !filter.is_empty() && !topic.name.to_lowercase().contains(&filter) {
-                    continue;
-                }
-                let select = Some(topic.name.clone()) == self.current_topic;
-                if ui
-                    .selectable_label(
-                        select,
-                        to_rich_text(&format!("{} [{}]", topic.name, topic.type_name)),
-                    )
-                    .clicked()
-                {
-                    self.current_schema = None;
-                    let _ = self.tx.send(Command::LoadSchema {
-                        topic: topic.name.clone(),
-                        type_name: topic.type_name.clone(),
-                    });
-                    self.current_topic = Some(topic.name.clone());
-                    self.page_offset = 0;
-                    self.page.clear();
-                    let _ = self.tx.send(Command::LoadTopic {
-                        name: topic.name.clone(),
-                        offset: 0,
-                        limit: self.page_size,
-                    });
-                }
-            }
-        });
-    }
-
-    fn ui_center(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Message Inspector");
-        ui.separator();
-
-        ui.horizontal(|ui| {
-            egui::ComboBox::from_label("View Mode")
-                .selected_text(match self.view_mode {
-                    ViewMode::Auto => "Auto",
-                    ViewMode::Bytes => "Bytes",
-                    ViewMode::Json => "Json",
-                })
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut self.view_mode, ViewMode::Auto, "Auto");
-                    ui.selectable_value(&mut self.view_mode, ViewMode::Bytes, "Bytes");
-                    ui.selectable_value(&mut self.view_mode, ViewMode::Json, "Json");
-                });
-        });
-
-        if let (Some(topic), Some(schemas)) = (&self.current_topic, &self.current_schema) {
-            ui.monospace(to_rich_text(&format!("Topic: {topic}")).strong());
-            ui.add_space(4.0);
-            egui::ScrollArea::vertical().show(ui, |ui| {
-                let mut decoder = schemas
-                    .as_ref()
-                    .map(|schemas| (CdrDecoder::from_schemas(schemas), schemas.root()));
-                for (idx, msg) in self.page.iter().enumerate() {
-                    let id = ui.make_persistent_id(("msg_row", msg.topic_id, msg.timestamp, idx));
-                    let header = CollapsingState::load_with_default_open(ui.ctx(), id, false)
-                        .show_header(ui, |ui| {
-                            ui.label(format!(
-                                "[#{idx}] @{} ({} bytes)",
-                                ns_to_iso(msg.timestamp),
-                                msg.data.len()
-                            ))
-                        });
-
-                    // display decoded message if the header is unindented
-                    header.body_unindented(|ui| {
-                        let mut body = self.display_message(&mut decoder, msg);
-                        egui::TextEdit::multiline(&mut body)
-                            .code_editor()
-                            .interactive(false)
-                            .desired_width(f32::INFINITY)
-                            .show(ui);
-                    });
-                }
-            });
-        } else {
-            ui.label("Select a topic on the left.");
+    fn handle_inputs(&mut self, ctx: &Context) {
+        let dropped = ctx.input(|i| i.raw.dropped_files.iter().find_map(|f| f.path.clone()));
+        if let Some(path) = dropped {
+            self.open(ctx, path);
         }
-    }
 
-    fn display_message<'a>(
-        &self,
-        decoder: &mut Result<(CdrDecoder<'a>, &MessageSchema), &String>,
-        msg: &'a RawMessage,
-    ) -> String {
-        match (&self.view_mode, decoder) {
-            (ViewMode::Bytes, _) => dump_bytes(&msg.data, 64),
-            (_, Ok((decoder, schema))) => {
-                try_decode_binary(decoder, schema, &msg.data).unwrap_or_else(|e| e.to_string())
-            }
-            (_, Err(e)) => format!("Failed to load schema: {e}"),
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::O)) {
+            self.open_dialog(ctx);
         }
-    }
 
-    /// Performs UI operations related to the timeline.
-    fn ui_timeline(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            if ui.button("▶").clicked() { /* TODO(ktro2828): Implement timeline playback */ }
-            if ui.button("⏸").clicked() { /* TODO(ktro2828): Implement timeline pause */ }
-            if ui.button("⏹").clicked() { /* TODO(ktro2828): Implement timeline stop */ }
-            if ui.button("⏭").clicked()
-                && let Some(topic) = self.current_topic.clone()
+        if !ctx.wants_keyboard_input()
+            && let Some(selection) = &self.selection
+        {
+            let (offset, limit) = (selection.request.offset, selection.request.limit);
+            if ctx.input(|i| i.key_pressed(Key::ArrowLeft)) && offset > 0 {
+                self.request_page(offset.saturating_sub(limit), limit);
+            } else if ctx.input(|i| i.key_pressed(Key::ArrowRight))
+                && offset < selection.last_offset()
             {
-                let next_offset = self.page_offset + self.page_size;
-                let _ = self.tx.send(Command::LoadTopic {
-                    name: topic,
-                    offset: next_offset,
-                    limit: self.page_size,
-                });
+                self.request_page(offset + limit, limit);
             }
-            ui.add_space(8.0);
-            ui.label(to_rich_text("Timeline"));
+        }
+    }
+
+    /// Shows the whole UI.
+    pub fn ui(&mut self, ctx: &Context) {
+        self.handle_events();
+        self.handle_inputs(ctx);
+
+        TopBottomPanel::top("top")
+            .frame(Frame::side_top_panel(&ctx.style()).inner_margin(Margin::symmetric(10, 8)))
+            .show(ctx, |ui| self.ui_top(ui));
+
+        if let Some(bag) = &self.bag {
+            let mut clicked = None;
+            SidePanel::left("topics")
+                .resizable(true)
+                .default_width(320.0)
+                .width_range(220.0..=600.0)
+                .show(ctx, |ui| {
+                    ui.add_space(6.0);
+                    overview::show(ui, &bag.stats, &bag.topics);
+                    ui.add_space(4.0);
+                    clicked = topics::show(
+                        ui,
+                        &bag.topics,
+                        &bag.tree,
+                        &mut self.topic_filter,
+                        self.selection.as_ref().map(|selection| selection.index),
+                    );
+                });
+            if let Some(index) = clicked {
+                self.select_topic(index);
+            }
+        }
+
+        CentralPanel::default().show(ctx, |ui| self.ui_center(ui));
+
+        if ctx.input(|i| !i.raw.hovered_files.is_empty()) {
+            show_drop_overlay(ctx);
+        }
+    }
+
+    fn ui_top(&mut self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            if let Some(icon) = &self.icon {
+                ui.add(egui::Image::new(icon).fit_to_exact_size(egui::vec2(22.0, 22.0)));
+            }
+            ui.label(RichText::new("rospeek").strong().size(16.0));
+            ui.separator();
+            if ui
+                .button("🗁 Open bag")
+                .on_hover_text("Open a bag file (Ctrl+O)")
+                .clicked()
+            {
+                self.open_dialog(ui.ctx());
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                egui::widgets::global_theme_preference_switch(ui);
+            });
+        });
+
+        if let Some(error) = self.error.clone() {
+            ui.horizontal(|ui| {
+                if ui.small_button("✖").on_hover_text("Dismiss").clicked() {
+                    self.error = None;
+                }
+                ui.add(
+                    egui::Label::new(RichText::new(error).color(ui.visuals().error_fg_color))
+                        .wrap(),
+                );
+            });
+        }
+    }
+
+    fn ui_center(&mut self, ui: &mut Ui) {
+        if let Some(selection) = &self.selection {
+            if let Some((offset, limit)) = messages::show(ui, selection, &mut self.view_mode) {
+                self.request_page(offset, limit);
+            }
+        } else if self.bag.is_some() {
+            ui.centered_and_justified(|ui| ui.weak("Select a topic on the left."));
+        } else {
+            self.ui_welcome(ui);
+        }
+    }
+
+    fn ui_welcome(&mut self, ui: &mut Ui) {
+        ui.vertical_centered(|ui| {
+            ui.add_space((ui.available_height() / 2.0 - 150.0).max(0.0));
+            if let Some(icon) = &self.icon {
+                ui.add(egui::Image::new(icon).fit_to_exact_size(egui::vec2(128.0, 128.0)));
+            }
+            ui.add_space(12.0);
+
+            if let Some(path) = &self.opening {
+                ui.spinner();
+                ui.label(format!("Opening {}", path.display()));
+                return;
+            }
+            ui.heading("Drop a bag file here");
+            ui.weak(".mcap and .db3 are supported");
+            ui.add_space(12.0);
+            if ui.add(theme::primary_button("Open bag")).clicked() {
+                self.open_dialog(ui.ctx());
+            }
         });
     }
 }
 
 impl<B: Backend + 'static> eframe::App for App<B> {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        while let Ok(ev) = self.rx.try_recv() {
-            match ev {
-                Event::Topics(ts) => {
-                    self.topics = ts;
-                }
-                Event::Schema { topic, schemas } => {
-                    if Some(topic) == self.current_topic {
-                        self.current_schema = Some(schemas);
-                    }
-                }
-                Event::Page {
-                    topic,
-                    offset,
-                    msgs,
-                } => {
-                    if Some(topic.clone()) == self.current_topic {
-                        self.page_offset = offset;
-                        self.page = msgs;
-                    }
-                }
-                Event::Error(e) => {
-                    egui::Window::new("Error").show(ctx, |ui| {
-                        ui.label(format!("Error: {e}"));
-                    });
-                }
-            }
-        }
-
-        egui::TopBottomPanel::top("top").show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                if ui.button("Open bag...").clicked() {
-                    self.open();
-                }
-                if let Some(p) = &self.bag_path {
-                    ui.label(to_rich_text(&p.display().to_string()));
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(to_rich_text("rospeek-gui"));
-                });
-            })
-        });
-
-        egui::SidePanel::left("left")
-            .resizable(true)
-            .default_width(280.0)
-            .show(ctx, |ui| {
-                self.ui_topics(ui);
-            });
-
-        egui::CentralPanel::default().show(ctx, |ui| {
-            self.ui_center(ui);
-        });
-
-        egui::TopBottomPanel::bottom("bottom").show(ctx, |ui| {
-            self.ui_timeline(ui);
-        });
+    fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
+        self.ui(ctx);
     }
 }
 
-/// Converts a string to rich text with a gray color.
-fn to_rich_text(s: &str) -> egui::RichText {
-    RichText::new(s).color(egui::Color32::from_gray(150))
-}
-
-/// Converts bytes to string representation.
-fn dump_bytes(bytes: &[u8], max_line: usize) -> String {
-    const CHUNK_SIZE: usize = 16;
-    let mut out = String::new();
-    for (line_idx, chunk) in bytes.chunks(CHUNK_SIZE).enumerate() {
-        if line_idx >= max_line {
-            out.push_str("...");
-            break;
-        }
-
-        // offset
-        out.push_str(&format!("{:08x}: ", line_idx * CHUNK_SIZE));
-
-        // hex (push separator per 4-bytes)
-        for i in 0..CHUNK_SIZE {
-            if i > 0 && i % 4 == 0 {
-                out.push_str("| ");
-            }
-
-            if let Some(byte) = chunk.get(i) {
-                out.push_str(&format!("{byte:02x} "));
-            } else {
-                out.push_str("   ");
-            }
-        }
-
-        // ascii
-        out.push(' ');
-        for b in chunk {
-            let c = if b.is_ascii_graphic() {
-                *b as char
-            } else {
-                '.'
-            };
-            out.push(c);
-        }
-        out.push('\n');
-    }
-    out
+/// Covers the window while a file is being dragged over it.
+fn show_drop_overlay(ctx: &Context) {
+    let painter = ctx.layer_painter(LayerId::new(Order::Foreground, Id::new("drop_overlay")));
+    let rect = ctx.screen_rect();
+    painter.rect_filled(rect, 0, Color32::from_black_alpha(180));
+    painter.text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        "Drop to open",
+        TextStyle::Heading.resolve(&ctx.style()),
+        Color32::WHITE,
+    );
 }

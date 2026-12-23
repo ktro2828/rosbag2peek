@@ -143,7 +143,7 @@ pub trait BagReader: Send {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct BagStats {
     pub path: String,
     pub size_bytes: f64,
@@ -168,7 +168,7 @@ impl Display for BagStats {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum StorageType {
     Sqlite3,
     Mcap,

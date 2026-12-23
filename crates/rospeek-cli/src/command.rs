@@ -65,5 +65,11 @@ pub(crate) enum Command {
     },
 
     /// Spawn GUI application
-    App,
+    App {
+        #[arg(
+            value_name = "BAGFILE",
+            help = "Path to the [.db3, .mcap] bag file to open"
+        )]
+        bag: Option<PathBuf>,
+    },
 }
