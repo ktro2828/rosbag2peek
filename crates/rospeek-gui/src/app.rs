@@ -12,7 +12,8 @@ use crate::{
     panels::{
         messages::{self, Action, Selection, ViewMode, ViewOptions},
         overview,
-        plot::PlotPanel,
+        plot::{PlotPanel, to_relative_sec},
+        timeline::{TimelineAction, TimelinePanel},
         topics::{self, TopicTree},
     },
     theme,
@@ -43,6 +44,7 @@ pub struct App<B: Backend + 'static> {
     page_size: usize,
     view_options: ViewOptions,
     plot: PlotPanel,
+    timeline: TimelinePanel,
     /// Number of running exports.
     exporting: usize,
     notice: Option<Notice>,
@@ -72,8 +74,11 @@ impl<B: Backend + 'static> App<B> {
             view_options: ViewOptions {
                 mode: ViewMode::Tree,
                 query: String::new(),
+                follow: false,
+                can_follow: false,
             },
             plot: PlotPanel::default(),
+            timeline: TimelinePanel::default(),
             exporting: 0,
             notice: None,
             icon,
@@ -89,6 +94,8 @@ impl<B: Backend + 'static> App<B> {
         self.selection = None;
         self.topic_filter.clear();
         self.plot = PlotPanel::default();
+        self.timeline = TimelinePanel::default();
+        self.view_options.follow = false;
         self.exporting = 0;
         self.notice = None;
     }
@@ -104,7 +111,12 @@ impl<B: Backend + 'static> App<B> {
 
     fn select_topic(&mut self, index: usize) {
         if let (Some(bag), Some(worker)) = (&self.bag, &self.worker) {
-            let selection = Selection::new(index, bag.topics[index].clone(), self.page_size);
+            let mut selection = Selection::new(index, bag.topics[index].clone(), self.page_size);
+            if self.view_options.follow
+                && let Some(current) = self.timeline.current_offset(&selection.topic.name)
+            {
+                selection.request.offset = current / self.page_size * self.page_size;
+            }
             worker.request(selection.request.clone());
             self.selection = Some(selection);
         }
@@ -116,6 +128,27 @@ impl<B: Backend + 'static> App<B> {
             selection.request.offset = offset;
             selection.request.limit = limit;
             worker.request(selection.request.clone());
+        }
+    }
+
+    /// Shows the page as the list, instead of the message at the cursor.
+    fn browse_page(&mut self, offset: usize, limit: usize) {
+        self.view_options.follow = false;
+        self.request_page(offset, limit);
+    }
+
+    /// Requests the page including the message at the cursor if it is followed.
+    fn follow_cursor(&mut self) {
+        self.view_options.can_follow = self.timeline.cursor_ns().is_some();
+        let Some(selection) = &mut self.selection else {
+            return;
+        };
+        selection.current = self.timeline.current_offset(&selection.topic.name);
+        if self.view_options.follow
+            && let Some(offset) = selection.offset_to_follow()
+        {
+            let limit = selection.request.limit;
+            self.request_page(offset, limit);
         }
     }
 
@@ -149,11 +182,14 @@ impl<B: Backend + 'static> App<B> {
         }
     }
 
-    fn handle_events(&mut self) {
+    fn handle_events(&mut self, ctx: &Context) {
         while let Some(event) = self.worker.as_ref().and_then(Worker::poll) {
             match event {
                 Event::Opened { stats, topics } => {
                     self.opening = None;
+                    if let Some(worker) = &self.worker {
+                        worker.load_timeline::<B>(ctx);
+                    }
                     self.bag = Some(Bag {
                         stats,
                         tree: TopicTree::new(&topics),
@@ -180,6 +216,7 @@ impl<B: Backend + 'static> App<B> {
                         self.plot.set_values(&key, values, bag.stats.start_ns);
                     }
                 }
+                Event::Timeline(timeline) => self.timeline.set_timeline(timeline),
                 Event::Exported(result) => {
                     self.exporting -= 1;
                     self.notice = Some(match result {
@@ -206,23 +243,35 @@ impl<B: Backend + 'static> App<B> {
         {
             let (offset, limit) = (selection.request.offset, selection.request.limit);
             if ctx.input(|i| i.key_pressed(Key::ArrowLeft)) && offset > 0 {
-                self.request_page(offset.saturating_sub(limit), limit);
+                self.browse_page(offset.saturating_sub(limit), limit);
             } else if ctx.input(|i| i.key_pressed(Key::ArrowRight))
                 && offset < selection.last_offset()
             {
-                self.request_page(offset + limit, limit);
+                self.browse_page((offset + limit).min(selection.last_offset()), limit);
             }
         }
     }
 
     /// Shows the whole UI.
     pub fn ui(&mut self, ctx: &Context) {
-        self.handle_events();
+        self.handle_events(ctx);
         self.handle_inputs(ctx);
 
         TopBottomPanel::top("top")
             .frame(Frame::side_top_panel(&ctx.style()).inner_margin(Margin::symmetric(10, 8)))
             .show(ctx, |ui| self.ui_top(ui));
+
+        if let Some(bag) = &self.bag {
+            let selected = self.selection.as_ref().map(|selection| selection.index);
+            let action = TopBottomPanel::bottom("timeline")
+                .show(ctx, |ui| self.timeline.show(ui, &bag.topics, selected))
+                .inner;
+            match action {
+                Some(TimelineAction::Follow) => self.view_options.follow = true,
+                Some(TimelineAction::SelectTopic(index)) => self.select_topic(index),
+                None => {}
+            }
+        }
 
         if let Some(bag) = &self.bag {
             let mut clicked = None;
@@ -247,13 +296,26 @@ impl<B: Backend + 'static> App<B> {
             }
         }
 
-        if !self.plot.is_empty() {
-            TopBottomPanel::bottom("plot")
+        if let Some(bag) = &self.bag
+            && !self.plot.is_empty()
+        {
+            let start_ns = bag.stats.start_ns;
+            let cursor = self
+                .timeline
+                .cursor_ns()
+                .map(|ns| to_relative_sec(ns, start_ns));
+            let clicked = TopBottomPanel::bottom("plot")
                 .resizable(true)
-                .default_height(300.0)
+                .default_height(240.0)
                 .height_range(160.0..=ctx.screen_rect().height() * 0.7)
-                .show(ctx, |ui| self.plot.show(ui));
+                .show(ctx, |ui| self.plot.show(ui, cursor))
+                .inner;
+            if let Some(sec) = clicked {
+                self.timeline.seek(start_ns + (sec.max(0.0) * 1e9) as u64);
+                self.view_options.follow = self.timeline.cursor_ns().is_some();
+            }
         }
+        self.follow_cursor();
 
         CentralPanel::default().show(ctx, |ui| self.ui_center(ui));
 
@@ -301,7 +363,7 @@ impl<B: Backend + 'static> App<B> {
     fn ui_center(&mut self, ui: &mut Ui) {
         if let Some(selection) = &mut self.selection {
             match messages::show(ui, selection, &mut self.view_options) {
-                Some(Action::LoadPage { offset, limit }) => self.request_page(offset, limit),
+                Some(Action::LoadPage { offset, limit }) => self.browse_page(offset, limit),
                 Some(Action::Export(format)) => self.export(ui.ctx(), format),
                 Some(Action::Plot(path)) => self.add_plot(ui.ctx(), path),
                 None => {}

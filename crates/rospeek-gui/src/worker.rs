@@ -6,7 +6,7 @@ use crossbeam_channel::{Receiver, Sender, unbounded};
 use egui::Context;
 use rospeek_core::{BagStats, ExportFormat, RawMessage, RosPeekResult, SchemaSet, Topic};
 
-use crate::backend::Backend;
+use crate::{backend::Backend, panels::timeline::Timeline};
 
 /// Request to read messages of a topic.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,6 +44,7 @@ pub enum Event {
         key: SeriesKey,
         values: Result<Vec<(u64, f64)>, String>,
     },
+    Timeline(Result<Timeline, String>),
 }
 
 /// Handle of the thread, which stops when this is dropped.
@@ -119,6 +120,21 @@ impl Worker {
                 key,
                 values: to_message(values),
             }
+        });
+    }
+
+    /// Reads the time of all messages in another thread.
+    pub fn load_timeline<B: Backend + 'static>(&self, ctx: &Context) {
+        self.spawn(ctx, move |bag| {
+            let timeline = B::open(bag).and_then(|backend| {
+                let stats = backend.stats();
+                Ok(Timeline::new(
+                    backend.timestamps()?,
+                    stats.start_ns,
+                    stats.end_ns,
+                ))
+            });
+            Event::Timeline(to_message(timeline))
         });
     }
 

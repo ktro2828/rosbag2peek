@@ -72,6 +72,15 @@ pub fn card(ui: &Ui) -> Frame {
         .inner_margin(Margin::same(10))
 }
 
+/// Returns the accent color for marks, which is visible on the background of both themes.
+pub fn accent_color(ui: &Ui) -> Color32 {
+    if ui.visuals().dark_mode {
+        Color32::from_rgb(0x98, 0x87, 0xef)
+    } else {
+        VIOLET
+    }
+}
+
 /// Number of distinguishable colors for series.
 pub const MAX_SERIES: usize = 8;
 

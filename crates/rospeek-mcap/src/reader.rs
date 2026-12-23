@@ -74,6 +74,20 @@ impl BagReader for McapReader {
         self.read_messages_range(topic_name, None, None, None, None)
     }
 
+    fn read_timestamps(&self) -> RosPeekResult<HashMap<String, Vec<u64>>> {
+        let mut timestamps = HashMap::<String, Vec<u64>>::new();
+        for message in self.as_stream()? {
+            let message = message?;
+            let topic = &message.channel.topic;
+            if let Some(times) = timestamps.get_mut(topic) {
+                times.push(message.publish_time);
+            } else {
+                timestamps.insert(topic.clone(), vec![message.publish_time]);
+            }
+        }
+        Ok(timestamps)
+    }
+
     fn read_messages_range(
         &self,
         topic_name: &str,
