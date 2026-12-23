@@ -1,4 +1,4 @@
-use egui::{CollapsingHeader, Label, RichText, Sense, Ui};
+use egui::{Button, CollapsingHeader, Label, RichText, Sense, Ui};
 use serde_json::Value;
 
 use crate::theme::{format_count, value_color};
@@ -13,12 +13,17 @@ const MAX_PREVIEW: usize = 4;
 /// # Arguments
 /// * `value` - Decoded message.
 /// * `query` - Lowercase text to filter fields by path, or empty to show all.
-pub fn show(ui: &mut Ui, value: &Value, query: &str) {
+///
+/// # Returns
+/// The path of the numeric field to plot if the button is clicked.
+pub fn show(ui: &mut Ui, value: &Value, query: &str) -> Option<String> {
     if !matches(value, "", query) {
         ui.weak("No fields match the search.");
-        return;
+        return None;
     }
-    show_children(ui, value, "", query);
+    let mut plot = None;
+    show_children(ui, value, "", query, &mut plot);
+    plot
 }
 
 /// Returns whether the path or any of its descendants includes the query.
@@ -52,24 +57,31 @@ fn join(path: &str, key: &str) -> String {
     }
 }
 
-fn show_children(ui: &mut Ui, value: &Value, path: &str, query: &str) {
+fn show_children(ui: &mut Ui, value: &Value, path: &str, query: &str, plot: &mut Option<String>) {
     match value {
         Value::Object(object) => {
             for (key, child) in object {
-                show_node(ui, key, child, &join(path, key), query);
+                show_node(ui, key, child, &join(path, key), query, plot);
             }
         }
-        Value::Array(array) => show_elements(ui, array, 0, path, query),
+        Value::Array(array) => show_elements(ui, array, 0, path, query, plot),
         _ => {}
     }
 }
 
 /// Shows elements of an array, where `start` is the index of the first one.
-fn show_elements(ui: &mut Ui, elements: &[Value], start: usize, path: &str, query: &str) {
+fn show_elements(
+    ui: &mut Ui,
+    elements: &[Value],
+    start: usize,
+    path: &str,
+    query: &str,
+    plot: &mut Option<String>,
+) {
     if elements.len() <= MAX_ELEMENTS {
         for (i, child) in elements.iter().enumerate() {
             let index = format!("[{}]", start + i);
-            show_node(ui, &index, child, &format!("{path}{index}"), query);
+            show_node(ui, &index, child, &format!("{path}{index}"), query, plot);
         }
         return;
     }
@@ -92,11 +104,18 @@ fn show_elements(ui: &mut Ui, elements: &[Value], start: usize, path: &str, quer
         CollapsingHeader::new(format!("[{first} .. {}]", first + range.len() - 1))
             .id_salt((path, first, size, searching))
             .default_open(searching)
-            .show(ui, |ui| show_elements(ui, range, first, path, query));
+            .show(ui, |ui| show_elements(ui, range, first, path, query, plot));
     }
 }
 
-fn show_node(ui: &mut Ui, key: &str, value: &Value, path: &str, query: &str) {
+fn show_node(
+    ui: &mut Ui,
+    key: &str,
+    value: &Value,
+    path: &str,
+    query: &str,
+    plot: &mut Option<String>,
+) {
     if !matches(value, path, query) {
         return;
     }
@@ -117,6 +136,14 @@ fn show_node(ui: &mut Ui, key: &str, value: &Value, path: &str, query: &str) {
                 .color(value_color(ui, value));
             let label = ui.add(Label::new(text).truncate().sense(Sense::click()));
             show_copy_menu(&label, value, path);
+            if (value.is_number() || value.is_boolean())
+                && ui
+                    .add(Button::new(RichText::new("📈").weak()).small().frame(false))
+                    .on_hover_text(format!("Plot {path}"))
+                    .clicked()
+            {
+                *plot = Some(path.to_string());
+            }
         });
         return;
     }
@@ -126,7 +153,7 @@ fn show_node(ui: &mut Ui, key: &str, value: &Value, path: &str, query: &str) {
     let header = CollapsingHeader::new(format!("{key}  {}", to_preview(value)))
         .id_salt((path, searching))
         .default_open(searching)
-        .show(ui, |ui| show_children(ui, value, path, query))
+        .show(ui, |ui| show_children(ui, value, path, query, plot))
         .header_response;
     show_copy_menu(&header, value, path);
 }

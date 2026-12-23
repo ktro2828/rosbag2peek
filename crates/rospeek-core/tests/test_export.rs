@@ -2,10 +2,10 @@ use std::path::Path;
 
 use rospeek_core::{
     BagReader, BagStats, DefinitionEncoding, ExportFormat, MessageDefinition, RawMessage,
-    RosPeekResult, StorageType, Topic, export_topic,
+    RosPeekResult, StorageType, Topic, export_topic, try_decode_series,
 };
 
-/// Reader with `/foo`, where the first message has an empty array.
+/// Reader with `/foo`, where the first message has an empty array and is newer than the second.
 struct FakeReader(BagStats);
 
 impl BagReader for FakeReader {
@@ -17,6 +17,8 @@ impl BagReader for FakeReader {
             duration_sec: 0.0,
             start_time: String::new(),
             end_time: String::new(),
+            start_ns: 0,
+            end_ns: 0,
         }))
     }
 
@@ -47,8 +49,9 @@ impl BagReader for FakeReader {
         let header = [0x00, 0x01, 0x00, 0x00];
         Ok([&[0, 0, 0, 0, 7][..], &[2, 0, 0, 0, 1, 2, 8][..]]
             .into_iter()
-            .map(|body| RawMessage {
-                timestamp: 0,
+            .zip([20, 10])
+            .map(|(body, timestamp)| RawMessage {
+                timestamp,
                 topic_id: 0,
                 data: [&header, body].concat(),
             })
@@ -92,4 +95,16 @@ fn test_file_is_not_created_on_failure() {
 
     assert!(export("/bar", ExportFormat::Json, &path).is_err());
     assert!(!path.exists());
+}
+
+#[test]
+fn test_decode_series() {
+    let reader = FakeReader::open("").unwrap();
+
+    let series = try_decode_series(&reader, "/foo", "b").unwrap();
+    assert_eq!(series, [(10, 8.0), (20, 7.0)]);
+
+    // the first message does not have the element
+    let series = try_decode_series(&reader, "/foo", "a[1]").unwrap();
+    assert_eq!(series, [(10, 2.0)]);
 }

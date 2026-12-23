@@ -12,10 +12,11 @@ use crate::{
     panels::{
         messages::{self, Action, Selection, ViewMode, ViewOptions},
         overview,
+        plot::PlotPanel,
         topics::{self, TopicTree},
     },
     theme,
-    worker::{Event, Worker},
+    worker::{Event, SeriesKey, Worker},
 };
 
 const DEFAULT_PAGE_SIZE: usize = 100;
@@ -41,6 +42,7 @@ pub struct App<B: Backend + 'static> {
     topic_filter: String,
     page_size: usize,
     view_options: ViewOptions,
+    plot: PlotPanel,
     /// Number of running exports.
     exporting: usize,
     notice: Option<Notice>,
@@ -71,6 +73,7 @@ impl<B: Backend + 'static> App<B> {
                 mode: ViewMode::Tree,
                 query: String::new(),
             },
+            plot: PlotPanel::default(),
             exporting: 0,
             notice: None,
             icon,
@@ -85,6 +88,7 @@ impl<B: Backend + 'static> App<B> {
         self.bag = None;
         self.selection = None;
         self.topic_filter.clear();
+        self.plot = PlotPanel::default();
         self.exporting = 0;
         self.notice = None;
     }
@@ -130,6 +134,21 @@ impl<B: Backend + 'static> App<B> {
         }
     }
 
+    fn add_plot(&mut self, ctx: &Context, path: String) {
+        let (Some(selection), Some(worker)) = (&self.selection, &self.worker) else {
+            return;
+        };
+        let key = SeriesKey {
+            topic: selection.topic.name.clone(),
+            path,
+        };
+        match self.plot.add(key.clone()) {
+            Ok(true) => worker.load_series::<B>(ctx, key),
+            Ok(false) => {}
+            Err(e) => self.notice = Some(Notice::Error(e)),
+        }
+    }
+
     fn handle_events(&mut self) {
         while let Some(event) = self.worker.as_ref().and_then(Worker::poll) {
             match event {
@@ -154,6 +173,11 @@ impl<B: Backend + 'static> App<B> {
                         && selection.request.topic == page.request.topic
                     {
                         selection.set_page(page);
+                    }
+                }
+                Event::Series { key, values } => {
+                    if let Some(bag) = &self.bag {
+                        self.plot.set_values(&key, values, bag.stats.start_ns);
                     }
                 }
                 Event::Exported(result) => {
@@ -223,6 +247,14 @@ impl<B: Backend + 'static> App<B> {
             }
         }
 
+        if !self.plot.is_empty() {
+            TopBottomPanel::bottom("plot")
+                .resizable(true)
+                .default_height(300.0)
+                .height_range(160.0..=ctx.screen_rect().height() * 0.7)
+                .show(ctx, |ui| self.plot.show(ui));
+        }
+
         CentralPanel::default().show(ctx, |ui| self.ui_center(ui));
 
         if ctx.input(|i| !i.raw.hovered_files.is_empty()) {
@@ -271,6 +303,7 @@ impl<B: Backend + 'static> App<B> {
             match messages::show(ui, selection, &mut self.view_options) {
                 Some(Action::LoadPage { offset, limit }) => self.request_page(offset, limit),
                 Some(Action::Export(format)) => self.export(ui.ctx(), format),
+                Some(Action::Plot(path)) => self.add_plot(ui.ctx(), path),
                 None => {}
             }
         } else if self.bag.is_some() {

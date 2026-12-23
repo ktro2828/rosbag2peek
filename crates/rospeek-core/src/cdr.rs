@@ -9,7 +9,8 @@ use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
 use serde_json::{Value, json};
 
 use crate::{
-    BagReader, FieldType, MessageField, MessageSchema, RosPeekResult, SchemaSet, flatten_json,
+    BagReader, FieldType, MessageField, MessageSchema, RosPeekResult, SchemaSet, Topic,
+    flatten_json,
 };
 
 #[derive(Debug)]
@@ -272,6 +273,56 @@ impl<'a> CdrDecoder<'a> {
     }
 }
 
+/// Decodes a numeric field of all messages in parallel.
+///
+/// # Arguments
+/// * `reader` - The bag reader to read messages from.
+/// * `topic` - The topic to decode messages for.
+/// * `path` - Path to the field, such as `pose.position.x` or `status[0].level`.
+///
+/// # Returns
+/// Pairs of the timestamp and the value in the order of time. Booleans become 0 or 1, and messages without the field,
+/// such as the ones with a shorter array, are skipped.
+pub fn try_decode_series(
+    reader: &dyn BagReader,
+    topic: &str,
+    path: &str,
+) -> RosPeekResult<Vec<(u64, f64)>> {
+    let topic_info = find_topic(reader, topic)?;
+    let schemas = SchemaSet::load(reader, &topic_info.type_name)?;
+    let messages = reader.read_messages(topic)?;
+    let pointer = format!("/{}", path.replace(['.', '['], "/").replace(']', ""));
+
+    let values = messages
+        .par_iter()
+        .map_init(
+            || CdrDecoder::from_schemas(&schemas),
+            |decoder, msg| {
+                let value = decoder.reset(&msg.data).decode(schemas.root())?;
+                let number = match value.pointer(&pointer) {
+                    Some(Value::Bool(flag)) => Some(f64::from(*flag)),
+                    Some(value) => value.as_f64(),
+                    None => None,
+                };
+                Ok(number.map(|number| (msg.timestamp, number)))
+            },
+        )
+        .collect::<RosPeekResult<Vec<_>>>()?;
+
+    // messages are not always stored in the order of time
+    let mut series: Vec<_> = values.into_iter().flatten().collect();
+    series.sort_by_key(|(timestamp, _)| *timestamp);
+    Ok(series)
+}
+
+fn find_topic(reader: &dyn BagReader, topic: &str) -> RosPeekResult<Topic> {
+    reader
+        .topics()?
+        .into_iter()
+        .find(|t| t.name == topic)
+        .ok_or_else(|| anyhow::anyhow!("Topic not found: {topic}"))
+}
+
 /// Decodes messages for a given topic into JSON parallel.
 ///
 /// # Arguments
@@ -292,11 +343,7 @@ pub fn try_decode_json(
     limit: Option<usize>,
     offset: Option<usize>,
 ) -> RosPeekResult<Vec<serde_json::Value>> {
-    let topic_info = reader
-        .topics()?
-        .into_iter()
-        .find(|t| t.name == topic)
-        .ok_or_else(|| anyhow::anyhow!("Topic not found: {topic}"))?;
+    let topic_info = find_topic(reader, topic)?;
 
     let schemas = SchemaSet::load(reader, &topic_info.type_name)?;
 
