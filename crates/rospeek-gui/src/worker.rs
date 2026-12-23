@@ -24,6 +24,13 @@ pub struct Page {
     pub schemas: Result<Arc<SchemaSet>, String>,
 }
 
+/// Numeric field of a topic.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SeriesKey {
+    pub topic: String,
+    pub path: String,
+}
+
 pub enum Event {
     Opened {
         stats: BagStats,
@@ -33,6 +40,10 @@ pub enum Event {
     Page(Page),
     /// Path to the exported file.
     Exported(Result<PathBuf, String>),
+    Series {
+        key: SeriesKey,
+        values: Result<Vec<(u64, f64)>, String>,
+    },
 }
 
 /// Handle of the thread, which stops when this is dropped.
@@ -40,7 +51,7 @@ pub struct Worker {
     path: PathBuf,
     requests: Sender<PageRequest>,
     events: Receiver<Event>,
-    /// Sender for the threads to export.
+    /// Sender for the threads other than the one for requests.
     event_tx: Sender<Event>,
 }
 
@@ -92,12 +103,30 @@ impl Worker {
         format: ExportFormat,
         destination: PathBuf,
     ) {
-        let (bag, events, ctx) = (self.path.clone(), self.event_tx.clone(), ctx.clone());
-        std::thread::spawn(move || {
+        self.spawn(ctx, move |bag| {
             let result = B::open(bag)
                 .and_then(|backend| backend.export(&topic, format, &destination))
                 .map(|()| destination);
-            let _ = events.send(Event::Exported(to_message(result)));
+            Event::Exported(to_message(result))
+        });
+    }
+
+    /// Reads a numeric field of all messages in another thread.
+    pub fn load_series<B: Backend + 'static>(&self, ctx: &Context, key: SeriesKey) {
+        self.spawn(ctx, move |bag| {
+            let values = B::open(bag).and_then(|backend| backend.series(&key.topic, &key.path));
+            Event::Series {
+                key,
+                values: to_message(values),
+            }
+        });
+    }
+
+    /// Runs a task that opens the bag by itself, so that it does not block page requests.
+    fn spawn(&self, ctx: &Context, task: impl FnOnce(PathBuf) -> Event + Send + 'static) {
+        let (bag, events, ctx) = (self.path.clone(), self.event_tx.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let _ = events.send(task(bag));
             ctx.request_repaint();
         });
     }

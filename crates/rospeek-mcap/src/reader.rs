@@ -43,6 +43,8 @@ impl BagReader for McapReader {
             duration_sec: to_duration_sec(start_ns, end_ns),
             start_time: ns_to_iso(start_ns),
             end_time: ns_to_iso(end_ns),
+            start_ns,
+            end_ns,
         };
 
         let topics = overview.topics();

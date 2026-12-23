@@ -3,6 +3,7 @@ use std::{path::Path, sync::Mutex};
 use anyhow::bail;
 use rospeek_core::{
     BagReader, BagStats, ExportFormat, RawMessage, RosPeekResult, SchemaSet, Topic, export_topic,
+    try_decode_series,
 };
 use rospeek_db3::Db3Reader;
 use rospeek_mcap::McapReader;
@@ -28,6 +29,9 @@ pub trait Backend: Send + Sync {
 
     /// Decodes all messages of a topic and writes them to a file.
     fn export(&self, topic: &str, format: ExportFormat, path: &Path) -> RosPeekResult<()>;
+
+    /// Decodes a numeric field of all messages into pairs of the timestamp and the value.
+    fn series(&self, topic: &str, path: &str) -> RosPeekResult<Vec<(u64, f64)>>;
 }
 
 pub struct ReaderBackend {
@@ -74,6 +78,10 @@ impl Backend for ReaderBackend {
     fn export(&self, topic: &str, format: ExportFormat, path: &Path) -> RosPeekResult<()> {
         let reader = self.inner.lock().unwrap();
         export_topic(reader.as_ref(), topic, format, path, None, None, None, None)
+    }
+
+    fn series(&self, topic: &str, path: &str) -> RosPeekResult<Vec<(u64, f64)>> {
+        try_decode_series(self.inner.lock().unwrap().as_ref(), topic, path)
     }
 }
 

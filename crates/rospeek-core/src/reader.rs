@@ -151,6 +151,10 @@ pub struct BagStats {
     pub duration_sec: f64,
     pub start_time: String,
     pub end_time: String,
+    /// Start time in nanoseconds since the Unix epoch.
+    pub start_ns: u64,
+    /// End time in nanoseconds since the Unix epoch.
+    pub end_ns: u64,
 }
 
 impl Display for BagStats {

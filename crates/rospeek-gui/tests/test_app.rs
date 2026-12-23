@@ -31,6 +31,8 @@ impl Backend for FakeBackend {
             duration_sec: 1.0,
             start_time: String::new(),
             end_time: String::new(),
+            start_ns: 0,
+            end_ns: 1_000_000_000,
         }
     }
 
@@ -73,6 +75,10 @@ impl Backend for FakeBackend {
 
     fn export(&self, _topic: &str, _format: ExportFormat, _path: &Path) -> RosPeekResult<()> {
         Ok(())
+    }
+
+    fn series(&self, _topic: &str, _path: &str) -> RosPeekResult<Vec<(u64, f64)>> {
+        Ok((0..COUNT).map(|i| (i as u64, i as f64)).collect())
     }
 }
 
@@ -196,4 +202,28 @@ fn test_search_fields() {
     }
     assert!(harness.query_by_label("value").is_some());
     assert!(harness.query_by_label("other").is_none());
+}
+
+#[test]
+fn test_plot_field() {
+    let mut harness = open("test.mcap");
+    wait_for(&mut harness, "foo/");
+    click(&mut harness, "foo/");
+    wait_for(&mut harness, "data");
+    click(&mut harness, "data");
+    wait_for(&mut harness, "#3 ");
+    harness
+        .query_all_by_label_contains("#3 ")
+        .next()
+        .unwrap()
+        .click();
+    wait_for(&mut harness, "📈");
+
+    // fields are sorted by name, so that the first one is `other`
+    harness.get_all_by_label("📈").next().unwrap().click();
+    wait_for(&mut harness, "⏺ /foo/data other");
+
+    click(&mut harness, "Clear");
+    harness.step();
+    assert!(harness.query_by_label("⏺ /foo/data other").is_none());
 }

@@ -33,8 +33,13 @@ pub struct ViewOptions {
 
 /// Operation requested by the user.
 pub enum Action {
-    LoadPage { offset: usize, limit: usize },
+    LoadPage {
+        offset: usize,
+        limit: usize,
+    },
     Export(ExportFormat),
+    /// Plot the field at the path.
+    Plot(String),
 }
 
 /// Decoded message with its text, both of which are expensive to make in every frame.
@@ -103,7 +108,7 @@ pub fn show(ui: &mut Ui, selection: &mut Selection, options: &mut ViewOptions) -
     });
     ui.add_space(4.0);
 
-    let action = show_toolbar(ui, selection, options);
+    let mut action = show_toolbar(ui, selection, options);
     ui.separator();
 
     let Some(page) = &selection.page else {
@@ -114,7 +119,10 @@ pub fn show(ui: &mut Ui, selection: &mut Selection, options: &mut ViewOptions) -
         Ok(messages) if messages.is_empty() => {
             ui.weak("No messages.");
         }
-        Ok(messages) => show_messages(ui, page, messages, &mut selection.decoded, options),
+        Ok(messages) => {
+            let path = show_messages(ui, page, messages, &mut selection.decoded, options);
+            action = action.or(path.map(Action::Plot));
+        }
         Err(e) => {
             ui.colored_label(ui.visuals().error_fg_color, e);
         }
@@ -207,13 +215,15 @@ fn show_toolbar(ui: &mut Ui, selection: &Selection, options: &mut ViewOptions) -
     action
 }
 
+/// Shows messages and returns the path of the field to plot.
 fn show_messages(
     ui: &mut Ui,
     page: &Page,
     messages: &[RawMessage],
     decoded: &mut HashMap<usize, Result<Decoded, String>>,
     options: &ViewOptions,
-) {
+) -> Option<String> {
+    let mut plot = None;
     let PageRequest { topic, offset, .. } = &page.request;
     let query = options.query.trim().to_lowercase();
 
@@ -261,7 +271,7 @@ fn show_messages(
                     }
                     match get_decoded(decoded, i, page, message) {
                         Ok(decoded) if options.mode == ViewMode::Tree => {
-                            tree::show(ui, &decoded.value, &query);
+                            plot = tree::show(ui, &decoded.value, &query).or(plot.take());
                         }
                         Ok(decoded) => show_code(ui, &decoded.json),
                         Err(e) => {
@@ -271,6 +281,7 @@ fn show_messages(
                 });
             }
         });
+    plot
 }
 
 /// Returns the decoded message, which is decoded only at the first time.
