@@ -10,8 +10,7 @@ fn test_decode_time() {
 
     let type_name = String::from("builtin_interfaces/msg/Time");
 
-    // if IDL file found use it, otherwise initialize manually
-    let schema = MessageSchema::try_from(type_name.as_ref()).unwrap_or_else(|_| MessageSchema {
+    let schema = MessageSchema {
         type_name: type_name.clone(),
         fields: vec![
             MessageField {
@@ -23,7 +22,7 @@ fn test_decode_time() {
                 field_type: FieldType::Object("uint32".into()),
             },
         ],
-    });
+    };
 
     let mut decoder = CdrDecoder::new(&data);
     let result = decoder
@@ -43,8 +42,7 @@ fn test_decode_duration() {
 
     let type_name = String::from("builtin_interfaces/msg/Duration");
 
-    // if IDL file found use it, otherwise initialize manually
-    let schema = MessageSchema::try_from(type_name.as_ref()).unwrap_or_else(|_| MessageSchema {
+    let schema = MessageSchema {
         type_name: type_name.clone(),
         fields: vec![
             MessageField {
@@ -56,7 +54,7 @@ fn test_decode_duration() {
                 field_type: FieldType::Object("uint32".into()),
             },
         ],
-    });
+    };
 
     let mut decoder = CdrDecoder::new(&data);
     let result = decoder
