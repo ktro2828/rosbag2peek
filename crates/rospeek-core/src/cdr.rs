@@ -278,7 +278,7 @@ impl<'a> CdrDecoder<'a> {
 /// # Returns
 /// A vector of JSON values representing the decoded messages.
 pub fn try_decode_json(
-    reader: Box<dyn BagReader>,
+    reader: &dyn BagReader,
     topic: &str,
     since: Option<u64>,
     until: Option<u64>,
@@ -291,7 +291,7 @@ pub fn try_decode_json(
         .find(|t| t.name == topic)
         .ok_or_else(|| anyhow::anyhow!("Topic not found: {topic}"))?;
 
-    let schemas = SchemaSet::load(reader.as_ref(), &topic_info.type_name)?;
+    let schemas = SchemaSet::load(reader, &topic_info.type_name)?;
 
     let messages = reader.read_messages_range(topic, since, until, limit, offset)?;
 
@@ -319,7 +319,7 @@ pub fn try_decode_json(
 /// # Returns
 /// A tuple containing the column names and rows of the decoded CSV.
 pub fn try_decode_csv(
-    reader: Box<dyn BagReader>,
+    reader: &dyn BagReader,
     topic: &str,
     since: Option<u64>,
     until: Option<u64>,
@@ -328,19 +328,26 @@ pub fn try_decode_csv(
 ) -> RosPeekResult<(BTreeSet<String>, Vec<Vec<String>>)> {
     let json_values = try_decode_json(reader, topic, since, until, limit, offset)?;
 
-    let mut columns = BTreeSet::new();
-    let mut rows = Vec::with_capacity(json_values.len());
-    for value in json_values {
-        if let Value::Object(object) = value {
-            let result = flatten_json(&object)?;
-            columns.extend(result.keys().cloned());
-            let row = columns
+    let objects = json_values
+        .iter()
+        .filter_map(Value::as_object)
+        .map(flatten_json)
+        .collect::<RosPeekResult<Vec<_>>>()?;
+
+    // messages can have different columns, because empty arrays are not included
+    let columns: BTreeSet<_> = objects
+        .iter()
+        .flat_map(|object| object.keys().cloned())
+        .collect();
+    let rows = objects
+        .iter()
+        .map(|object| {
+            columns
                 .iter()
-                .map(|col| result.get(col).map(|v| v.to_string()).unwrap_or_default())
-                .collect();
-            rows.push(row);
-        }
-    }
+                .map(|col| object.get(col).map(|v| v.to_string()).unwrap_or_default())
+                .collect()
+        })
+        .collect();
     Ok((columns, rows))
 }
 

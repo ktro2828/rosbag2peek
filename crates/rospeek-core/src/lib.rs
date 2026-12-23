@@ -1,5 +1,6 @@
 pub mod cdr;
 pub mod definition;
+pub mod export;
 pub mod model;
 pub mod reader;
 pub mod schema;
@@ -7,6 +8,7 @@ pub mod utility;
 
 pub use cdr::*;
 pub use definition::*;
+pub use export::*;
 pub use model::*;
 pub use reader::*;
 pub use schema::*;

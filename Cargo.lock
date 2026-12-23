@@ -2774,12 +2774,10 @@ name = "rospeek-cli"
 version = "0.1.0"
 dependencies = [
  "clap",
- "csv",
  "rospeek-core",
  "rospeek-db3",
  "rospeek-gui",
  "rospeek-mcap",
- "serde_json",
 ]
 
 [[package]]
@@ -2788,8 +2786,10 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "chrono",
+ "csv",
  "rayon",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.12",
 ]
 
