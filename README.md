@@ -24,7 +24,7 @@
   </tr>
   <tr>
     <td align="center" width="33%"><h3>💾</h3><b>Export</b><br/>Dumps decoded messages into JSON or CSV</td>
-    <td align="center" width="33%"><h3>💻</h3><b>CLI and GUI</b><br/>Inspects messages in the terminal or in a desktop application</td>
+    <td align="center" width="33%"><h3>💻</h3><b>CLI, TUI, and GUI</b><br/>Inspects messages in the terminal or in a desktop application</td>
     <td align="center" width="33%"><h3>🌍</h3><b>Cross-platform</b><br/>Works on Linux, macOS, and Windows</td>
   </tr>
 </table>
@@ -60,6 +60,9 @@
 git clone https://github.com/ktro2828/rosbag2peek.git
 cd rosbag2peek
 cargo install --path crates/rospeek-cli
+
+# Without the GUI, for machines without a display
+cargo install --path crates/rospeek-cli --no-default-features
 ```
 
 ## 🚀 Usage
@@ -69,6 +72,7 @@ cargo install --path crates/rospeek-cli
 | [`rospeek info`](#-bag-overview)      | Show the overview of a bag and list topics     |
 | [`rospeek show`](#-message-list)      | List the timestamp and size of messages        |
 | [`rospeek dump`](#-decode-and-export) | Decode messages and dump them into JSON or CSV |
+| [`rospeek tui`](#-tui)                | Browse a bag file in the terminal              |
 | [`rospeek app`](#-gui)                | Spawn the GUI application                      |
 
 💡 Run `rospeek <COMMAND> -h` to see all options.
@@ -111,6 +115,15 @@ rospeek dump <BAG_FILE> -t /foo/bar --offset 200 --limit 100
 ```
 
 The output file is saved in the current directory, and named after the topic with its namespaces separated by dots.
+
+### 📟 TUI
+
+```bash
+# Browse topics and messages in the terminal, which also works over SSH
+rospeek tui <BAG_FILE>
+```
+
+Press `?` to see all keys.
 
 ### 🎨 GUI
 

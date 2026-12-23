@@ -89,6 +89,7 @@ fn main() -> RosPeekResult<()> {
             )?;
             println!("✨Success to save {format:?} to: {filename}");
         }
+        Command::Tui { bag } => rospeek_tui::run(bag)?,
         #[cfg(feature = "gui")]
         Command::App { bag } => rospeek_gui::spawn_app(bag)?,
     }

@@ -56,3 +56,9 @@ The results are saved in the current directory, such as `test_topic.json` for `/
 ```shell
 rospeek app [BAG_FILE]
 ```
+
+### Browse in the terminal
+
+```shell
+rospeek tui <BAG_FILE>
+```

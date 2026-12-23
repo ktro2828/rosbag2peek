@@ -64,6 +64,12 @@ pub(crate) enum Command {
         offset: Option<usize>,
     },
 
+    /// Browse a bag file in the terminal
+    Tui {
+        #[arg(value_name = "BAGFILE", help = "Path to the [.db3, .mcap] bag file")]
+        bag: PathBuf,
+    },
+
     /// Spawn GUI application
     #[cfg(feature = "gui")]
     App {
