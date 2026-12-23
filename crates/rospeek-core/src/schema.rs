@@ -4,7 +4,7 @@ use anyhow::{Context, bail};
 
 use crate::{
     BagReader, DefinitionEncoding, MessageDefinition, RosPeekResult,
-    definition::{is_primitive, parse_ros2idl, parse_ros2msg},
+    definition::{is_primitive, normalize_type_name, parse_ros2idl, parse_ros2msg},
 };
 
 #[derive(Debug, Clone)]
@@ -109,7 +109,7 @@ impl SchemaSet {
         }
 
         let root = schemas
-            .get(type_name)
+            .get(&normalize_type_name(type_name)?)
             .with_context(|| format!("Definition of {type_name} is missing"))?
             .clone();
         Ok(Self { root, schemas })

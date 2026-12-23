@@ -76,13 +76,18 @@ pub fn parse_ros2msg(text: &str, type_name: &str) -> RosPeekResult<Vec<MessageSc
     Ok(schemas)
 }
 
+/// Converts a type name into the full form, such as `foo_msgs/Foo` to `foo_msgs/msg/Foo`.
+pub(crate) fn normalize_type_name(name: &str) -> RosPeekResult<String> {
+    match name.split('/').collect::<Vec<_>>()[..] {
+        [package, base] => Ok(format!("{package}/msg/{base}")),
+        [_, _, _] => Ok(name.to_string()),
+        _ => bail!("Invalid message type name: {name}"),
+    }
+}
+
 fn new_msg_schema(name: &str) -> RosPeekResult<MessageSchema> {
     Ok(MessageSchema {
-        type_name: match name.split('/').collect::<Vec<_>>()[..] {
-            [package, base] => format!("{package}/msg/{base}"),
-            [_, _, _] => name.to_string(),
-            _ => bail!("Invalid message type name: {name}"),
-        },
+        type_name: normalize_type_name(name)?,
         fields: Vec::new(),
     })
 }
@@ -148,9 +153,7 @@ fn parse_msg_type(decl: &str, parent: &str) -> RosPeekResult<FieldType> {
                 let (package, _) = parent.split_once('/').context("Invalid parent type")?;
                 format!("{package}/msg/{name}")
             }
-            [package, name] => format!("{package}/msg/{name}"),
-            [_, _, _] => base.to_string(),
-            _ => bail!("Invalid type: {base}"),
+            _ => normalize_type_name(base)?,
         },
     };
 
@@ -178,8 +181,7 @@ pub fn parse_ros2idl(text: &str) -> RosPeekResult<Vec<MessageSchema>> {
     while let Some(line) = lines.next() {
         if is_separator(line) {
             lines.next();
-        } else if !line.trim_start().starts_with('#') {
-            // preprocessor directives like `#include` are not necessary
+        } else {
             source.push_str(line);
             source.push('\n');
         }
@@ -203,7 +205,8 @@ fn tokenize_idl(source: &str) -> RosPeekResult<Vec<String>> {
     let mut tokens = Vec::new();
     let mut rest = source.trim_start();
     while let Some(c) = rest.chars().next() {
-        let length = if rest.starts_with("//") {
+        // preprocessor directives like `#include` are skipped as well as comments
+        let length = if rest.starts_with("//") || c == '#' {
             rest.find('\n').unwrap_or(rest.len())
         } else if rest.starts_with("/*") {
             rest.find("*/").context("Unterminated comment in IDL")? + 2

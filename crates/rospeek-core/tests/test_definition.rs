@@ -72,6 +72,8 @@ fn test_parse_ros2idl() {
         r#"{SEPARATOR}
 IDL: foo_msgs/msg/Foo
 // comment;
+/* block
+# comment */
 #include "foo_msgs/msg/Bar.idl"
 module foo_msgs {{
   module msg {{
@@ -183,4 +185,16 @@ fn test_omitted_builtin_interfaces() {
     let value = decoder.reset(&data).decode(schemas.root()).unwrap();
 
     assert_eq!(value["stamp"], json!({"sec": 1, "nanosec": 2}));
+}
+
+#[test]
+fn test_short_type_name() {
+    let schemas = SchemaSet::from_definition(&MessageDefinition {
+        type_name: "foo_msgs/Foo".to_string(),
+        encoding: DefinitionEncoding::Ros2Msg,
+        text: "uint8 x".to_string(),
+    })
+    .unwrap();
+
+    assert_eq!(schemas.root().type_name, "foo_msgs/msg/Foo");
 }
