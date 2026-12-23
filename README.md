@@ -57,12 +57,18 @@
 ## 📦 Installation
 
 ```bash
-git clone https://github.com/ktro2828/rosbag2peek.git
-cd rosbag2peek
-cargo install --path crates/rospeek-cli
+cargo install rospeek
 
 # Without the GUI, for machines without a display
-cargo install --path crates/rospeek-cli --no-default-features
+cargo install rospeek --no-default-features
+```
+
+To install the latest version from the source:
+
+```bash
+git clone https://github.com/ktro2828/rosbag2peek.git
+cd rosbag2peek
+cargo install --path crates/rospeek
 ```
 
 ## 🚀 Usage
@@ -148,3 +154,7 @@ rospeek gui <BAG_FILE>
 > - Messages in `.db3` recorded by ROS 2 Humble or older, which has no embedded definitions
 > - Empty message types such as `std_msgs/msg/Empty`, whose definitions are recorded as empty
 > - Messages including `wstring`
+
+## 📄 License
+
+[Apache License 2.0](./LICENSE)

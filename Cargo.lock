@@ -2280,6 +2280,7 @@ version = "0.35.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "133c182a6a2c87864fe97778797e46c7e999672690dc9fa3ee8e241aa4a9c13f"
 dependencies = [
+ "cc",
  "pkg-config",
  "vcpkg",
 ]
@@ -3600,6 +3601,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "rospeek"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "rospeek-app",
+ "rospeek-core",
+ "rospeek-gui",
+ "rospeek-tui",
+]
+
+[[package]]
 name = "rospeek-app"
 version = "0.1.0"
 dependencies = [
@@ -3609,17 +3621,6 @@ dependencies = [
  "rospeek-db3",
  "rospeek-mcap",
  "serde_json",
-]
-
-[[package]]
-name = "rospeek-cli"
-version = "0.1.0"
-dependencies = [
- "clap",
- "rospeek-app",
- "rospeek-core",
- "rospeek-gui",
- "rospeek-tui",
 ]
 
 [[package]]

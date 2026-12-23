@@ -1,7 +1,11 @@
 [package]
 name = "rospeek-core"
-version = "0.1.0"
-edition = "2024"
+description = "Message decoder and bag reader interface for rospeek"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords.workspace = true
 
 [dependencies]
 anyhow = "1.0.100"
