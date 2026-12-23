@@ -91,3 +91,23 @@ fn test_decode_duration() {
 //     assert_eq!(result["values"][0], "hello");
 //     assert_eq!(result["values"][1], "world");
 // }
+
+#[test]
+fn test_decode_broken_data() {
+    let schema = MessageSchema {
+        type_name: "foo_msgs/msg/Foo".into(),
+        fields: vec![MessageField {
+            name: "data".into(),
+            field_type: FieldType::Sequence("uint8".into()),
+        }],
+    };
+
+    for data in [
+        &[][..],
+        &[0x00, 0x01],
+        // the length is larger than the data
+        &[0x00, 0x01, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0x01],
+    ] {
+        assert!(CdrDecoder::new(data).decode(&schema).is_err());
+    }
+}
