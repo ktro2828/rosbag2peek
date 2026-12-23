@@ -1,5 +1,5 @@
 use egui::{Button, Label, RichText, TextFormat, TextStyle, Ui, text::LayoutJob};
-use egui_plot::{Line, Plot, PlotPoint, PlotPoints};
+use egui_plot::{Line, Plot, PlotPoint, PlotPoints, VLine};
 
 use crate::{
     theme::{MAX_SERIES, series_color},
@@ -67,7 +67,11 @@ impl PlotPanel {
         }
     }
 
-    pub fn show(&mut self, ui: &mut Ui) {
+    /// Shows plots with the cursor at the time in seconds from the start of the bag.
+    ///
+    /// # Returns
+    /// The clicked time.
+    pub fn show(&mut self, ui: &mut Ui, cursor_sec: Option<f64>) -> Option<f64> {
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new("Plot").strong());
             if ui
@@ -129,7 +133,15 @@ impl PlotPanel {
             plot = plot.reset();
         }
         let colors: Vec<_> = (0..MAX_SERIES).map(|slot| series_color(ui, slot)).collect();
-        plot.show(ui, |plot_ui| {
+        let cursor_color = ui.visuals().strong_text_color();
+        let response = plot.show(ui, |plot_ui| {
+            if let Some(cursor) = cursor_sec {
+                plot_ui.vline(
+                    VLine::new("", cursor)
+                        .color(cursor_color)
+                        .allow_hover(false),
+                );
+            }
             for series in &self.series {
                 if let Some(Ok(points)) = &series.points {
                     let color = colors[series.slot];
@@ -140,12 +152,17 @@ impl PlotPanel {
                     );
                 }
             }
+            plot_ui.pointer_coordinate()
         });
+        response
+            .inner
+            .filter(|_| response.response.clicked())
+            .map(|point| point.x)
     }
 }
 
 /// Converts the timestamp to seconds from the start, which can be negative.
-fn to_relative_sec(ns: u64, start_ns: u64) -> f64 {
+pub fn to_relative_sec(ns: u64, start_ns: u64) -> f64 {
     // subtract as integers, since the precision of f64 is not enough for timestamps
     (i128::from(ns) - i128::from(start_ns)) as f64 / 1e9
 }

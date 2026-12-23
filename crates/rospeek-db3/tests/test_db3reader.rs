@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use std::path::Path;
 
 use rospeek_core::{BagReader, DefinitionEncoding};
@@ -29,6 +31,10 @@ fn test_read_messages() {
 
     assert_eq!(messages.len(), 1);
     assert_eq!(messages[0].timestamp, 1234567890);
+    assert_eq!(
+        reader.read_timestamps().unwrap(),
+        HashMap::from([("/test_topic".to_string(), vec![1234567890])])
+    );
     assert_eq!(
         messages[0].data,
         vec![

@@ -139,7 +139,13 @@ fn test_overview_with_and_without_summary() {
             let definition = reader.message_definition(type_name).unwrap();
             assert!(definition.is_some(), "{name}: {type_name}");
         }
-        assert_eq!(reader.read_messages("/foo").unwrap().len(), 3, "{name}");
+        let messages = reader.read_messages("/foo").unwrap();
+        assert_eq!(messages.len(), 3, "{name}");
+
+        let timestamps = reader.read_timestamps().unwrap();
+        let expected: Vec<_> = messages.iter().map(|message| message.timestamp).collect();
+        assert_eq!(timestamps["/foo"], expected, "{name}");
+        assert_eq!(timestamps.len(), topics.len(), "{name}");
     }
 }
 

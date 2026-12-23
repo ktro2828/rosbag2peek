@@ -122,6 +122,11 @@ rospeek app
 rospeek app <BAG_FILE>
 ```
 
+- 🌳 **Browse** messages as a tree, search fields, and copy values
+- 📈 **Plot** numeric fields of any topics over time
+- ⏯️ **Play** the bag, or seek on the timeline that shows when messages are recorded
+- 💾 **Export** messages of a topic as JSON or CSV
+
 ## 🚧 Limitations
 
 > [!NOTE]

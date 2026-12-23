@@ -1,4 +1,4 @@
-use std::{path::Path, time::Duration};
+use std::{collections::HashMap, path::Path, time::Duration};
 
 use anyhow::bail;
 use egui_kittest::{Harness, kittest::Queryable};
@@ -66,7 +66,7 @@ impl Backend for FakeBackend {
             .skip(offset.unwrap_or(0))
             .take(limit)
             .map(|i| RawMessage {
-                timestamp: i as u64,
+                timestamp: to_timestamp(i),
                 topic_id: 0,
                 data: vec![0x00, 0x01, 0x00, 0x00, i as u8, 0],
             })
@@ -78,8 +78,18 @@ impl Backend for FakeBackend {
     }
 
     fn series(&self, _topic: &str, _path: &str) -> RosPeekResult<Vec<(u64, f64)>> {
-        Ok((0..COUNT).map(|i| (i as u64, i as f64)).collect())
+        Ok((0..COUNT).map(|i| (to_timestamp(i), i as f64)).collect())
     }
+
+    fn timestamps(&self) -> RosPeekResult<HashMap<String, Vec<u64>>> {
+        let timestamps = (0..COUNT).map(to_timestamp).collect();
+        Ok(HashMap::from([(TOPIC.to_string(), timestamps)]))
+    }
+}
+
+/// Messages are recorded every 4 ms.
+fn to_timestamp(index: usize) -> u64 {
+    index as u64 * 4_000_000
 }
 
 type AppHarness = Harness<'static, Option<App<FakeBackend>>>;
@@ -226,4 +236,66 @@ fn test_plot_field() {
     click(&mut harness, "Clear");
     harness.step();
     assert!(harness.query_by_label("⏺ /foo/data other").is_none());
+}
+
+#[test]
+fn test_playback() {
+    let mut harness = open("test.mcap");
+    wait_for(&mut harness, "foo/");
+    click(&mut harness, "foo/");
+    wait_for(&mut harness, "data");
+    click(&mut harness, "data");
+    wait_for(&mut harness, "#3 ");
+    wait_for(&mut harness, "0.000 / 1.000 s");
+
+    // only the message at the cursor is shown, until the end of the bag
+    click(&mut harness, "▶ Play");
+    wait_for(&mut harness, "1.000 / 1.000 s");
+    wait_for(&mut harness, "#249 ");
+    assert!(
+        harness
+            .query_all_by_label_contains("#248 ")
+            .next()
+            .is_none()
+    );
+    wait_for(&mut harness, "▶ Play");
+
+    // paging goes back to the list
+    click(&mut harness, "⏮");
+    wait_for(&mut harness, "#0 ");
+    wait_for(&mut harness, "#1 ");
+}
+
+#[test]
+fn test_seek() {
+    let mut harness = open("test.mcap");
+    wait_for(&mut harness, "foo/");
+    click(&mut harness, "foo/");
+    wait_for(&mut harness, "data");
+    click(&mut harness, "data");
+    wait_for(&mut harness, "#3 ");
+    wait_for(&mut harness, "0.000 / 1.000 s");
+
+    // click the right end of the lane at the bottom
+    let pos = egui::pos2(1180.0, 780.0);
+    harness
+        .input_mut()
+        .events
+        .push(egui::Event::PointerMoved(pos));
+    harness.step();
+    for pressed in [true, false] {
+        harness.input_mut().events.push(egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+        harness.step();
+    }
+    wait_for(&mut harness, "0.99");
+    wait_for(&mut harness, "#24");
+    assert!(harness.query_all_by_label_contains("#3 ").next().is_none());
+
+    harness.key_press(egui::Key::Space);
+    wait_for(&mut harness, "1.000 / 1.000 s");
 }

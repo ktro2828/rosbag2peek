@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::{collections::HashMap, path::Path};
 
 use anyhow::anyhow;
 use rospeek_core::{
@@ -105,6 +105,27 @@ impl BagReader for Db3Reader {
 
     fn read_messages(&self, topic_name: &str) -> RosPeekResult<Vec<rospeek_core::RawMessage>> {
         self.read_messages_range(topic_name, None, None, None, None)
+    }
+
+    fn read_timestamps(&self) -> RosPeekResult<HashMap<String, Vec<u64>>> {
+        let mut statement = self.connection.prepare(
+            r#"SELECT t.name, m.timestamp FROM messages m
+                    JOIN topics t ON t.id = m.topic_id
+                    ORDER BY m.timestamp ASC"#,
+        )?;
+        let mut rows = statement.query([])?;
+
+        let mut timestamps = HashMap::<String, Vec<u64>>::new();
+        while let Some(row) = rows.next()? {
+            let topic = row.get_ref(0)?.as_str()?;
+            let time = row.get(1)?;
+            if let Some(times) = timestamps.get_mut(topic) {
+                times.push(time);
+            } else {
+                timestamps.insert(topic.to_string(), vec![time]);
+            }
+        }
+        Ok(timestamps)
     }
 
     fn read_messages_range(

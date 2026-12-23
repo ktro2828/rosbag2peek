@@ -1,5 +1,6 @@
 use chrono::DateTime;
 use std::{
+    collections::HashMap,
     fmt::{Display, Formatter},
     path::Path,
 };
@@ -47,6 +48,22 @@ pub trait BagReader: Send {
     /// # Returns
     /// A result containing a vector of raw messages or an error.
     fn read_messages(&self, topic_name: &str) -> RosPeekResult<Vec<RawMessage>>;
+
+    /// Reads timestamps of all messages without keeping their data.
+    ///
+    /// # Returns
+    /// A result containing timestamps by the topic name or an error. They are in the same order as
+    /// [`BagReader::read_messages`], so that the index can be used as the offset for paging.
+    fn read_timestamps(&self) -> RosPeekResult<HashMap<String, Vec<u64>>> {
+        self.topics()?
+            .into_iter()
+            .map(|topic| {
+                let messages = self.read_messages(&topic.name)?;
+                let timestamps = messages.iter().map(|message| message.timestamp).collect();
+                Ok((topic.name, timestamps))
+            })
+            .collect()
+    }
 
     /// Reads messages from the bag file within optional bounds, with optional paging.
     ///

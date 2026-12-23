@@ -1,4 +1,4 @@
-use std::{path::Path, sync::Mutex};
+use std::{collections::HashMap, path::Path, sync::Mutex};
 
 use anyhow::bail;
 use rospeek_core::{
@@ -32,6 +32,9 @@ pub trait Backend: Send + Sync {
 
     /// Decodes a numeric field of all messages into pairs of the timestamp and the value.
     fn series(&self, topic: &str, path: &str) -> RosPeekResult<Vec<(u64, f64)>>;
+
+    /// Reads timestamps of all messages by the topic name, in the same order as messages.
+    fn timestamps(&self) -> RosPeekResult<HashMap<String, Vec<u64>>>;
 }
 
 pub struct ReaderBackend {
@@ -82,6 +85,10 @@ impl Backend for ReaderBackend {
 
     fn series(&self, topic: &str, path: &str) -> RosPeekResult<Vec<(u64, f64)>> {
         try_decode_series(self.inner.lock().unwrap().as_ref(), topic, path)
+    }
+
+    fn timestamps(&self) -> RosPeekResult<HashMap<String, Vec<u64>>> {
+        self.inner.lock().unwrap().read_timestamps()
     }
 }
 
