@@ -4,10 +4,13 @@ use std::{
     sync::Arc,
 };
 
+use anyhow::bail;
 use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
 use serde_json::{Value, json};
 
-use crate::{BagReader, FieldType, MessageField, MessageSchema, RosPeekResult, flatten_json};
+use crate::{
+    BagReader, FieldType, MessageField, MessageSchema, RosPeekResult, SchemaSet, flatten_json,
+};
 
 #[derive(Debug)]
 enum Endianness {
@@ -44,17 +47,15 @@ impl<'a> CdrDecoder<'a> {
         }
     }
 
-    /// Creates a new decoder from schema.
+    /// Creates a new decoder from schemas.
     ///
     /// # Arguments
-    /// * `schema` - ROS message schema
-    pub fn from_schema(schema: &MessageSchema) -> Self {
-        let mut cache = HashMap::new();
-        cache.insert(schema.type_name.clone(), Arc::new(schema.clone()));
+    /// * `schemas` - Schemas of ROS message and its dependencies
+    pub fn from_schemas(schemas: &SchemaSet) -> Self {
         Self {
             endianness: Endianness::Little,
             cursor: Cursor::new(&[]),
-            cache,
+            cache: schemas.schemas().clone(),
         }
     }
 
@@ -105,6 +106,9 @@ impl<'a> CdrDecoder<'a> {
             "int64" => Ok(json!(self.decode_i64()?)),
             "uint64" => Ok(json!(self.decode_u64()?)),
             "string" => Ok(json!(self.decode_string()?)),
+            unsupported @ ("wchar" | "wstring") => {
+                bail!("Decoding `{unsupported}` is not supported: {}", field.name)
+            }
             // === special ROS 2 types ===
             "builtin_interfaces/msg/Time" | "builtin_interfaces/msg/Duration" => {
                 let sec = self.decode_i32()?;
@@ -288,15 +292,15 @@ pub fn try_decode_json(
         .find(|t| t.name == topic)
         .ok_or_else(|| anyhow::anyhow!("Topic not found: {topic}"))?;
 
-    let schema = Arc::new(MessageSchema::try_from(topic_info.type_name.as_ref())?);
+    let schemas = SchemaSet::load(reader.as_ref(), &topic_info.type_name)?;
 
     let messages = reader.read_messages_range(topic, since, until, limit, offset)?;
 
     let values = messages
         .par_iter()
         .map_init(
-            || CdrDecoder::from_schema(&schema),
-            |decoder, msg| decoder.reset(&msg.data).decode(&schema),
+            || CdrDecoder::from_schemas(&schemas),
+            |decoder, msg| decoder.reset(&msg.data).decode(schemas.root()),
         )
         .collect::<RosPeekResult<Vec<_>>>()?;
 

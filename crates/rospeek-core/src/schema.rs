@@ -1,13 +1,17 @@
 use std::{
+    collections::HashMap,
     env,
     fs::read_to_string,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
-use anyhow::{Context, anyhow};
-use regex::Regex;
+use anyhow::{Context, anyhow, bail};
 
-use crate::RosPeekResult;
+use crate::{
+    BagReader, DefinitionEncoding, MessageDefinition, RosPeekResult,
+    definition::{is_primitive, parse_ros2idl, parse_ros2msg},
+};
 
 #[derive(Debug, Clone)]
 pub struct MessageSchema {
@@ -78,6 +82,90 @@ impl FieldType {
     }
 }
 
+/// Schema of a message type and the ones of its dependencies.
+#[derive(Debug, Clone)]
+pub struct SchemaSet {
+    root: Arc<MessageSchema>,
+    schemas: HashMap<String, Arc<MessageSchema>>,
+}
+
+impl SchemaSet {
+    /// Loads the schema of a message type.
+    ///
+    /// The definition embedded in the bag is used if it exists, because it is the one at the time
+    /// of recording. Otherwise, the IDL file is looked up from the ROS environment.
+    ///
+    /// # Arguments
+    /// * `reader` - The bag reader to get the embedded definition from.
+    /// * `type_name` - Name of ROS message type, such as `foo_msgs/msg/Foo`.
+    pub fn load(reader: &dyn BagReader, type_name: &str) -> RosPeekResult<Self> {
+        match reader.message_definition(type_name)? {
+            Some(definition) => Self::from_definition(&definition),
+            None => MessageSchema::try_from(type_name)
+                .map(Self::from)
+                .with_context(|| format!("No definition of {type_name} is embedded in the bag")),
+        }
+    }
+
+    /// Parses an embedded message definition, which must include all dependencies.
+    pub fn from_definition(definition: &MessageDefinition) -> RosPeekResult<Self> {
+        let type_name = &definition.type_name;
+        let schemas = match definition.encoding {
+            DefinitionEncoding::Ros2Msg => parse_ros2msg(&definition.text, type_name),
+            DefinitionEncoding::Ros2Idl => parse_ros2idl(&definition.text),
+        }
+        .with_context(|| format!("Failed to parse the definition of {type_name}"))?;
+
+        let schemas: HashMap<_, _> = schemas
+            .into_iter()
+            .map(|schema| (schema.type_name.clone(), Arc::new(schema)))
+            .collect();
+
+        for schema in schemas.values() {
+            for field in &schema.fields {
+                let name = field.type_name();
+                // the decoder handles these types without their schemas
+                let is_builtin = matches!(
+                    name,
+                    "builtin_interfaces/msg/Time" | "builtin_interfaces/msg/Duration"
+                );
+                if !is_primitive(name) && !is_builtin && !schemas.contains_key(name) {
+                    bail!(
+                        "Definition of {name} used in {} is missing",
+                        schema.type_name
+                    );
+                }
+            }
+        }
+
+        let root = schemas
+            .get(type_name)
+            .with_context(|| format!("Definition of {type_name} is missing"))?
+            .clone();
+        Ok(Self { root, schemas })
+    }
+
+    /// Returns the schema of the message type itself.
+    pub fn root(&self) -> &MessageSchema {
+        &self.root
+    }
+
+    pub(crate) fn schemas(&self) -> &HashMap<String, Arc<MessageSchema>> {
+        &self.schemas
+    }
+}
+
+impl From<MessageSchema> for SchemaSet {
+    /// Creates a set without dependencies, which are looked up from the ROS environment on decoding.
+    fn from(schema: MessageSchema) -> Self {
+        let root = Arc::new(schema);
+        Self {
+            schemas: HashMap::from([(root.type_name.clone(), root.clone())]),
+            root,
+        }
+    }
+}
+
 /// Performs to try looking up the corresponding IDL file.
 ///
 /// # Arguments
@@ -136,33 +224,10 @@ pub fn parse_idl_to_schema<P: AsRef<Path>>(
     let idl_path = read_to_filepath(idl.as_ref())?;
     let idl_str = read_to_string(&idl_path)?;
 
-    let lines = idl_str
-        .lines()
-        .map(|l| l.trim())
-        .filter(|l| !l.is_empty() && l.ends_with(";"));
-
-    let mut fields = Vec::new();
-    for line in lines {
-        // e.g. "float64 x;" / "int32[3] values;" / "string[] names;"
-        let tokens: Vec<_> = line.trim_end_matches(';').split_whitespace().collect();
-        if tokens.len() != 2 {
-            continue;
-        }
-
-        let (type_decl, name) = (tokens[0], tokens[1]);
-
-        let field_type = to_field_type(type_decl);
-
-        fields.push(MessageField {
-            name: name.to_string(),
-            field_type,
-        });
-    }
-
-    Ok(MessageSchema {
-        type_name: type_name.to_string(),
-        fields,
-    })
+    parse_ros2idl(&idl_str)?
+        .into_iter()
+        .find(|schema| schema.type_name == type_name)
+        .with_context(|| format!("{type_name} is not defined in {}", idl_path.display()))
 }
 
 /// Reads a file path from a string, expanding any shell variables.
@@ -185,23 +250,4 @@ pub fn read_to_filepath<P: AsRef<Path>>(path: P) -> RosPeekResult<PathBuf> {
         .ok_or_else(|| anyhow!("Path contains invalid UTF-8"))?;
     let expanded = shellexpand::full(path_str)?;
     Ok(PathBuf::from(expanded.as_ref()))
-}
-
-fn to_field_type(s: &str) -> FieldType {
-    let re = Regex::new(r"^(?P<type>.+)__(?P<num>\d+)$").unwrap();
-    if let Some(capture) = re.captures(s) {
-        let type_name = capture.name("type").unwrap().as_str().replace("::", "/");
-        let num = capture
-            .name("num")
-            .unwrap()
-            .as_str()
-            .parse::<usize>()
-            .unwrap_or(0);
-        FieldType::Array(type_name, num)
-    } else if s.starts_with("sequence<") && s.ends_with(">") {
-        let type_name = &s["sequence<".len()..s.len() - 1];
-        FieldType::Sequence(type_name.replace("::", "/"))
-    } else {
-        FieldType::Object(s.replace("::", "/"))
-    }
 }
