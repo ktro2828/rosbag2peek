@@ -19,6 +19,10 @@ rospeek-core = { workspace = true }
 rospeek-tui = { workspace = true }
 rospeek-gui = { workspace = true, optional = true }
 
+[dev-dependencies]
+mcap = "0.23.2"
+tempfile = "3"
+
 [[bin]]
 name = "rospeek"
 path = "src/main.rs"
