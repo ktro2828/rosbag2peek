@@ -1,13 +1,19 @@
 use crossbeam_channel as channel;
 use egui::{RichText, collapsing_header::CollapsingState};
 use rfd::FileDialog;
-use rospeek_core::{CdrDecoder, MessageSchema, RawMessage, Topic, ns_to_iso, try_decode_binary};
+use rospeek_core::{
+    CdrDecoder, MessageSchema, RawMessage, SchemaSet, Topic, ns_to_iso, try_decode_binary,
+};
 use std::{f32, path::PathBuf, sync::Arc};
 
 use crate::backend::Backend;
 
 #[derive(Debug)]
 enum Command {
+    LoadSchema {
+        topic: String,
+        type_name: String,
+    },
     LoadTopic {
         name: String,
         offset: usize,
@@ -18,6 +24,10 @@ enum Command {
 #[derive(Debug)]
 enum Event {
     Topics(Vec<Topic>),
+    Schema {
+        topic: String,
+        schemas: Result<SchemaSet, String>,
+    },
     Page {
         topic: String,
         offset: usize,
@@ -38,7 +48,7 @@ pub struct App<B: Backend + 'static> {
     bag_path: Option<PathBuf>,
     topics: Vec<Topic>,
     topic_filter: String,
-    current_schema: Option<MessageSchema>,
+    current_schema: Option<Result<SchemaSet, String>>,
     current_topic: Option<String>,
     page_offset: usize,
     page_size: usize,
@@ -100,6 +110,14 @@ impl<B: Backend + 'static> App<B> {
                         let _ = txe.send(Event::Topics(tmp_topics));
                         while let Ok(cmd) = rxc.recv() {
                             match cmd {
+                                Command::LoadSchema { topic, type_name } => {
+                                    let _ = txe.send(Event::Schema {
+                                        topic,
+                                        schemas: bend
+                                            .schemas(&type_name)
+                                            .map_err(|e| format!("{e:#}")),
+                                    });
+                                }
                                 Command::LoadTopic {
                                     name,
                                     offset,
@@ -166,9 +184,14 @@ impl<B: Backend + 'static> App<B> {
                     )
                     .clicked()
                 {
-                    self.current_schema = MessageSchema::try_from(topic.type_name.as_ref()).ok();
+                    self.current_schema = None;
+                    let _ = self.tx.send(Command::LoadSchema {
+                        topic: topic.name.clone(),
+                        type_name: topic.type_name.clone(),
+                    });
                     self.current_topic = Some(topic.name.clone());
                     self.page_offset = 0;
+                    self.page.clear();
                     let _ = self.tx.send(Command::LoadTopic {
                         name: topic.name.clone(),
                         offset: 0,
@@ -197,11 +220,13 @@ impl<B: Backend + 'static> App<B> {
                 });
         });
 
-        if let (Some(topic), Some(schema)) = (&self.current_topic, &self.current_schema) {
+        if let (Some(topic), Some(schemas)) = (&self.current_topic, &self.current_schema) {
             ui.monospace(to_rich_text(&format!("Topic: {topic}")).strong());
             ui.add_space(4.0);
             egui::ScrollArea::vertical().show(ui, |ui| {
-                let mut decoder = CdrDecoder::from_schema(schema);
+                let mut decoder = schemas
+                    .as_ref()
+                    .map(|schemas| (CdrDecoder::from_schemas(schemas), schemas.root()));
                 for (idx, msg) in self.page.iter().enumerate() {
                     let id = ui.make_persistent_id(("msg_row", msg.topic_id, msg.timestamp, idx));
                     let header = CollapsingState::load_with_default_open(ui.ctx(), id, false)
@@ -229,15 +254,17 @@ impl<B: Backend + 'static> App<B> {
         }
     }
 
-    fn display_message<'a>(&self, decoder: &mut CdrDecoder<'a>, msg: &'a RawMessage) -> String {
-        match self.view_mode {
-            ViewMode::Bytes => dump_bytes(&msg.data, 64),
-            _ => self.current_schema.as_ref().map_or_else(
-                || "Failed to decode binary: no schema".to_string(),
-                |schema| {
-                    try_decode_binary(decoder, schema, &msg.data).unwrap_or_else(|e| e.to_string())
-                },
-            ),
+    fn display_message<'a>(
+        &self,
+        decoder: &mut Result<(CdrDecoder<'a>, &MessageSchema), &String>,
+        msg: &'a RawMessage,
+    ) -> String {
+        match (&self.view_mode, decoder) {
+            (ViewMode::Bytes, _) => dump_bytes(&msg.data, 64),
+            (_, Ok((decoder, schema))) => {
+                try_decode_binary(decoder, schema, &msg.data).unwrap_or_else(|e| e.to_string())
+            }
+            (_, Err(e)) => format!("Failed to load schema: {e}"),
         }
     }
 
@@ -269,6 +296,11 @@ impl<B: Backend + 'static> eframe::App for App<B> {
             match ev {
                 Event::Topics(ts) => {
                     self.topics = ts;
+                }
+                Event::Schema { topic, schemas } => {
+                    if Some(topic) == self.current_topic {
+                        self.current_schema = Some(schemas);
+                    }
                 }
                 Event::Page {
                     topic,
