@@ -2,26 +2,39 @@ use ratatui::{
     Frame,
     layout::{Constraint, Layout, Rect},
     style::{Color, Modifier, Style, Stylize},
+    symbols::Marker,
     text::{Line, Span},
-    widgets::{Block, BorderType, Clear, Paragraph, Wrap},
+    widgets::{Axis, Block, BorderType, Chart, Clear, Dataset, GraphType, Paragraph, Wrap},
 };
 use rospeek_app::{
     backend::Backend,
     format::{format_count, format_duration, format_size, format_storage},
+    series::MAX_SERIES,
 };
 
 use crate::{
     app::{App, Focus, Prompt, Status},
     list::ListCursor,
     messages::{MessageList, MessageRow, RowContent, ValueKind, ViewMode},
+    plot::{PlotView, format_tick, sample, value_bounds},
     topics::{TopicList, TopicRow},
 };
 
 // colors of the terminal are used, so that they are readable in any theme
 const ACCENT: Color = Color::Magenta;
+const SERIES_COLORS: [Color; MAX_SERIES] = [
+    Color::Cyan,
+    Color::Yellow,
+    Color::Green,
+    Color::Magenta,
+    Color::Blue,
+    Color::Red,
+    Color::LightCyan,
+    Color::LightYellow,
+];
 
-const KEYS: [(&str, &str); 14] = [
-    ("Tab", "Switch between topics and messages"),
+const KEYS: [(&str, &str); 18] = [
+    ("Tab", "Switch topics, messages and plots"),
     ("↑ ↓, j k", "Move the cursor"),
     ("PgUp PgDn", "Scroll by a screen"),
     ("g G, Home End", "Go to the top or the bottom"),
@@ -33,6 +46,10 @@ const KEYS: [(&str, &str); 14] = [
     ("v", "Switch tree, JSON and bytes"),
     ("y", "Copy the value or the message"),
     ("e", "Export messages as JSON or CSV"),
+    ("a", "Plot the field at the cursor"),
+    ("+ -, ← →", "Zoom or move the plot"),
+    ("0, Esc", "Show the whole plot"),
+    ("d", "Remove the selected field from the plot"),
     ("?", "Show this help"),
     ("q, Ctrl+C", "Quit"),
 ];
@@ -46,6 +63,13 @@ pub fn draw<B: Backend>(app: &mut App<B>, frame: &mut Frame) {
     .areas(frame.area());
     draw_header(app, frame, header);
 
+    let plot_height = if app.plot.series.is_empty() {
+        Constraint::Length(0)
+    } else {
+        Constraint::Percentage(45)
+    };
+    let [body, plot] = Layout::vertical([Constraint::Min(3), plot_height]).areas(body);
+
     let width = (body.width * 2 / 5).min(50);
     let [left, right] =
         Layout::horizontal([Constraint::Length(width), Constraint::Min(0)]).areas(body);
@@ -54,10 +78,11 @@ pub fn draw<B: Backend>(app: &mut App<B>, frame: &mut Frame) {
         .as_ref()
         .map(|messages| messages.selection.index);
     let topics_focused = app.focus == Focus::Topics;
+    let messages_focused = app.focus == Focus::Messages;
     draw_topics(&mut app.topics, selected, topics_focused, frame, left);
 
     match &mut app.messages {
-        Some(messages) => draw_messages(messages, !topics_focused, frame, right),
+        Some(messages) => draw_messages(messages, messages_focused, frame, right),
         None => {
             let text = match (&app.open_error, &app.stats) {
                 (Some(e), _) => Span::raw(e.as_str()).red(),
@@ -68,6 +93,10 @@ pub fn draw<B: Backend>(app: &mut App<B>, frame: &mut Frame) {
             let paragraph = Paragraph::new(text).wrap(Wrap { trim: false });
             frame.render_widget(paragraph.block(block), right);
         }
+    }
+
+    if !app.plot.series.is_empty() {
+        draw_plot(&app.plot, app.focus == Focus::Plot, width, frame, plot);
     }
 
     draw_footer(app, frame, footer);
@@ -287,6 +316,81 @@ fn draw_rows<'a>(
     }
 }
 
+/// Draws the list of series with the width at the left, and the chart of them.
+fn draw_plot(view: &PlotView, focused: bool, width: u16, frame: &mut Frame, area: Rect) {
+    let block = to_block(" Plot ".into(), focused);
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    let [left, right] = Layout::horizontal([Constraint::Length(width), Constraint::Min(0)])
+        .spacing(1)
+        .areas(inner);
+
+    let lines: Vec<_> = view
+        .series
+        .0
+        .iter()
+        .enumerate()
+        .map(|(i, series)| {
+            let state = match &series.points {
+                None => " Loading...".dim(),
+                Some(Ok(points)) if points.is_empty() => " No values".dim(),
+                Some(Ok(_)) => "".into(),
+                Some(Err(e)) => format!(" {e}").red(),
+            };
+            let line = Line::from(vec![
+                " ● ".fg(SERIES_COLORS[series.slot]),
+                Span::raw(&series.key.path),
+                state,
+                format!("  {}", series.key.topic).dim(),
+            ]);
+            if focused && i == view.index {
+                line.reversed()
+            } else {
+                line
+            }
+        })
+        .collect();
+    frame.render_widget(Paragraph::new(lines), left);
+
+    let range = view.range();
+    let samples: Vec<_> = view
+        .series
+        .0
+        .iter()
+        .map(|series| match &series.points {
+            // a character of braille has 2 columns of dots
+            Some(Ok(points)) => sample(points, range, right.width as usize * 2),
+            _ => Vec::new(),
+        })
+        .collect();
+    let bounds = value_bounds(&samples, range);
+    let datasets = view
+        .series
+        .0
+        .iter()
+        .zip(&samples)
+        .map(|(series, samples)| {
+            Dataset::default()
+                .marker(Marker::Braille)
+                .graph_type(GraphType::Line)
+                .style(Style::new().fg(SERIES_COLORS[series.slot]))
+                .data(samples)
+        })
+        .collect();
+    let to_axis = |[start, end]: [f64; 2], unit: &str| {
+        let labels = [start, (start + end) / 2.0, end]
+            .map(|value| format!("{}{unit}", format_tick(value, end - start)));
+        Axis::default()
+            .bounds([start, end])
+            .labels(labels)
+            .style(Style::new().dim())
+    };
+    let chart = Chart::new(datasets)
+        .x_axis(to_axis(range, " s"))
+        .y_axis(to_axis(bounds, ""));
+    frame.render_widget(chart, right);
+}
+
 fn draw_footer<B: Backend>(app: &App<B>, frame: &mut Frame, area: Rect) {
     let line = match (&app.prompt, &app.status) {
         // errors on the prompt are more important than the input
@@ -299,8 +403,8 @@ fn draw_footer<B: Backend>(app: &App<B>, frame: &mut Frame, area: Rect) {
         ) => Line::from(vec![format!(" {e}: ").red(), format!("{path}█").into()]),
         (Some(Prompt::Search { .. }), _) => {
             let label = match app.focus {
-                Focus::Topics => " Filter topics: ",
                 Focus::Messages => " Search fields: ",
+                _ => " Filter topics: ",
             };
             Line::from(vec![
                 label.fg(ACCENT),
@@ -319,7 +423,7 @@ fn draw_footer<B: Backend>(app: &App<B>, frame: &mut Frame, area: Rect) {
         (None, Some(Status::Info(text))) => Line::from(format!(" {text}")).green(),
         (None, None) if app.exporting > 0 => Line::from(" Exporting...").green(),
         (None, None) => Line::from(
-            " ? help · Tab switch · Enter open · / search · n/p page · v view · e export · q quit",
+            " ? help · Tab switch · Enter open · / search · n/p page · a plot · e export · q quit",
         )
         .dim(),
     };

@@ -1,6 +1,7 @@
 //! Colors and styles based on the application icon.
 
 use egui::{Button, Color32, Context, CornerRadius, Frame, Margin, RichText, Stroke, Theme, Ui};
+use rospeek_app::series::MAX_SERIES;
 
 const VIOLET: Color32 = Color32::from_rgb(0x6a, 0x4c, 0xe2);
 
@@ -80,9 +81,6 @@ pub fn accent_color(ui: &Ui) -> Color32 {
         VIOLET
     }
 }
-
-/// Number of distinguishable colors for series.
-pub const MAX_SERIES: usize = 8;
 
 /// Returns the color of a series. The order keeps neighbors distinguishable with color blindness.
 pub fn series_color(ui: &Ui, slot: usize) -> Color32 {

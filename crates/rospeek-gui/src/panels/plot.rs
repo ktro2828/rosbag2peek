@@ -1,28 +1,17 @@
 use egui::{Button, Label, RichText, TextFormat, TextStyle, Ui, text::LayoutJob};
 use egui_plot::{Line, Plot, PlotPoint, PlotPoints, VLine};
 
-use rospeek_app::worker::SeriesKey;
+use rospeek_app::{
+    series::{MAX_SERIES, SeriesList},
+    worker::SeriesKey,
+};
 
-use crate::theme::{MAX_SERIES, series_color};
-
-struct Series {
-    key: SeriesKey,
-    /// Index of the color, which is kept when other series are removed.
-    slot: usize,
-    /// `None` while loading.
-    points: Option<Result<Vec<PlotPoint>, String>>,
-}
-
-impl Series {
-    fn name(&self) -> String {
-        format!("{} {}", self.key.topic, self.key.path)
-    }
-}
+use crate::theme::series_color;
 
 /// Plots of numeric fields, whose time is relative to the start of the bag.
 #[derive(Default)]
 pub struct PlotPanel {
-    series: Vec<Series>,
+    series: SeriesList<PlotPoint>,
     /// Whether to fit the view to the data in the next frame.
     fit: bool,
 }
@@ -34,36 +23,19 @@ impl PlotPanel {
 
     /// Adds a series, and returns whether its values must be loaded.
     pub fn add(&mut self, key: SeriesKey) -> Result<bool, String> {
-        if self.series.iter().any(|series| series.key == key) {
-            return Ok(false);
-        }
-        let slot = (0..MAX_SERIES)
-            .find(|slot| self.series.iter().all(|series| series.slot != *slot))
-            .ok_or_else(|| format!("Up to {MAX_SERIES} fields can be plotted"))?;
-        self.series.push(Series {
-            key,
-            slot,
-            points: None,
-        });
-        Ok(true)
+        self.series.add(key)
     }
 
-    /// Sets loaded values, which are ignored if the series has been removed.
+    /// Sets loaded values, and shows all of them.
     pub fn set_values(
         &mut self,
         key: &SeriesKey,
         values: Result<Vec<(u64, f64)>, String>,
         start_ns: u64,
     ) {
-        if let Some(series) = self.series.iter_mut().find(|series| series.key == *key) {
-            series.points = Some(values.map(|values| {
-                values
-                    .into_iter()
-                    .map(|(ns, value)| PlotPoint::new(to_relative_sec(ns, start_ns), value))
-                    .collect()
-            }));
-            self.fit = true;
-        }
+        self.fit |= self
+            .series
+            .set_values(key, values, start_ns, PlotPoint::new);
     }
 
     /// Shows plots with the cursor at the time in seconds from the start of the bag.
@@ -83,7 +55,7 @@ impl PlotPanel {
             let clear = ui.button("Clear").clicked();
             ui.separator();
 
-            self.series.retain(|series| {
+            self.series.0.retain(|series| {
                 let name = series.name();
                 let (text, color) = match &series.points {
                     None => (name.clone(), ui.visuals().weak_text_color()),
@@ -141,7 +113,7 @@ impl PlotPanel {
                         .allow_hover(false),
                 );
             }
-            for series in &self.series {
+            for series in &self.series.0 {
                 if let Some(Ok(points)) = &series.points {
                     let color = colors[series.slot];
                     plot_ui.line(
@@ -157,46 +129,5 @@ impl PlotPanel {
             .inner
             .filter(|_| response.response.clicked())
             .map(|point| point.x)
-    }
-}
-
-/// Converts the timestamp to seconds from the start, which can be negative.
-pub fn to_relative_sec(ns: u64, start_ns: u64) -> f64 {
-    // subtract as integers, since the precision of f64 is not enough for timestamps
-    (i128::from(ns) - i128::from(start_ns)) as f64 / 1e9
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn key(index: usize) -> SeriesKey {
-        SeriesKey {
-            topic: "/foo".to_string(),
-            path: index.to_string(),
-        }
-    }
-
-    #[test]
-    fn test_slots() {
-        let mut panel = PlotPanel::default();
-        for i in 0..MAX_SERIES {
-            assert_eq!(panel.add(key(i)), Ok(true));
-        }
-        assert_eq!(panel.add(key(0)), Ok(false));
-        assert!(panel.add(key(MAX_SERIES)).is_err());
-
-        // the color of the removed series is reused, and the others are kept
-        panel.series.remove(2);
-        assert_eq!(panel.add(key(MAX_SERIES)), Ok(true));
-        assert_eq!(panel.series[2].slot, 3);
-        assert_eq!(panel.series.last().unwrap().slot, 2);
-    }
-
-    #[test]
-    fn test_to_relative_sec() {
-        let start = 1_700_000_000_000_000_000;
-        assert_eq!(to_relative_sec(start + 1_500_000_000, start), 1.5);
-        assert_eq!(to_relative_sec(start - 1_000_000, start), -0.001);
     }
 }

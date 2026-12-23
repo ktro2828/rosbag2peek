@@ -186,6 +186,18 @@ impl MessageList {
         }
     }
 
+    /// Returns the path of the field at the cursor if it can be plotted.
+    pub fn plotted_path(&self) -> Option<String> {
+        match &self.current()?.content {
+            RowContent::Field {
+                kind: ValueKind::Number | ValueKind::Bool,
+                path,
+                ..
+            } => Some(path.clone()),
+            _ => None,
+        }
+    }
+
     fn current(&self) -> Option<&MessageRow> {
         self.rows.get(self.cursor.index)
     }

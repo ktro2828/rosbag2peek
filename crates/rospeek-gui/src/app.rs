@@ -8,6 +8,7 @@ use rfd::FileDialog;
 use rospeek_app::{
     backend::Backend,
     selection::Selection,
+    series::to_relative_sec,
     topics::TopicTree,
     worker::{Event, SeriesKey, Worker},
 };
@@ -17,7 +18,7 @@ use crate::{
     panels::{
         messages::{self, Action, ViewMode, ViewOptions},
         overview,
-        plot::{PlotPanel, to_relative_sec},
+        plot::PlotPanel,
         timeline::{TimelineAction, TimelinePanel},
         topics,
     },

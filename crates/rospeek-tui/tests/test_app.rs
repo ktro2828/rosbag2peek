@@ -87,7 +87,9 @@ impl Backend for FakeBackend {
     }
 
     fn series(&self, _topic: &str, _path: &str) -> RosPeekResult<Vec<(u64, f64)>> {
-        Ok(Vec::new())
+        Ok((0..COUNT as u64)
+            .map(|i| (i * 4_000_000, i as f64))
+            .collect())
     }
 
     fn timestamps(&self) -> RosPeekResult<HashMap<String, Vec<u64>>> {
@@ -318,8 +320,35 @@ fn test_open_broken_bag() {
     harness.press(KeyCode::Down);
     harness.assert_shown("Failed to open broken.mcap: broken bag");
     harness.press(KeyCode::Char('?'));
-    harness.assert_shown("Switch between topics and messages");
+    harness.assert_shown("Switch topics, messages and plots");
     harness.press(KeyCode::Esc);
     harness.press(KeyCode::Char('q'));
     assert!(harness.app.should_quit());
+}
+
+#[test]
+fn test_plot() {
+    let mut harness = Harness::open_messages();
+    harness.press(KeyCode::Char('a'));
+    harness.assert_shown("Move to a number or a boolean");
+
+    // `value` is the last field of the message
+    harness.press(KeyCode::Enter);
+    (0..3).for_each(|_| harness.press(KeyCode::Down));
+    harness.press(KeyCode::Char('a'));
+    harness.assert_shown("● value Loading...  /foo/data");
+    harness.wait();
+    harness.assert_shown("● value  /foo/data");
+    harness.assert_shown("0.996 s");
+
+    // zoom in to the center
+    harness.press(KeyCode::Tab);
+    harness.press(KeyCode::Char('+'));
+    harness.assert_shown("0.747 s");
+    harness.assert_not_shown("0.996 s");
+    harness.press(KeyCode::Char('0'));
+    harness.assert_shown("0.996 s");
+
+    harness.press(KeyCode::Char('d'));
+    harness.assert_not_shown("●");
 }
