@@ -3,8 +3,8 @@ use std::{path::Path, time::Duration};
 use anyhow::bail;
 use egui_kittest::{Harness, kittest::Queryable};
 use rospeek_core::{
-    BagStats, DefinitionEncoding, MessageDefinition, RawMessage, RosPeekResult, SchemaSet,
-    StorageType, Topic,
+    BagStats, DefinitionEncoding, ExportFormat, MessageDefinition, RawMessage, RosPeekResult,
+    SchemaSet, StorageType, Topic,
 };
 use rospeek_gui::{app::App, backend::Backend};
 
@@ -49,7 +49,7 @@ impl Backend for FakeBackend {
         SchemaSet::from_definition(&MessageDefinition {
             type_name: type_name.to_string(),
             encoding: DefinitionEncoding::Ros2Msg,
-            text: "uint8 value".to_string(),
+            text: "uint8 value\nuint8 other".to_string(),
         })
     }
 
@@ -66,9 +66,13 @@ impl Backend for FakeBackend {
             .map(|i| RawMessage {
                 timestamp: i as u64,
                 topic_id: 0,
-                data: vec![0x00, 0x01, 0x00, 0x00, i as u8],
+                data: vec![0x00, 0x01, 0x00, 0x00, i as u8, 0],
             })
             .collect())
+    }
+
+    fn export(&self, _topic: &str, _format: ExportFormat, _path: &Path) -> RosPeekResult<()> {
+        Ok(())
     }
 }
 
@@ -153,4 +157,43 @@ fn test_filter_topics() {
 fn test_open_broken_bag() {
     let mut harness = open("broken.mcap");
     wait_for(&mut harness, "Failed to open broken.mcap: broken bag");
+}
+
+#[test]
+fn test_search_fields() {
+    let mut harness = open("test.mcap");
+    wait_for(&mut harness, "foo/");
+    click(&mut harness, "foo/");
+    wait_for(&mut harness, "data");
+    click(&mut harness, "data");
+    wait_for(&mut harness, "#3 ");
+
+    harness
+        .query_all_by_label_contains("#3 ")
+        .next()
+        .unwrap()
+        .click();
+    wait_for(&mut harness, "value");
+    wait_for(&mut harness, "other");
+
+    // the first input is the topic filter
+    let search = |harness: &AppHarness| {
+        harness
+            .get_all_by_role(egui::accesskit::Role::TextInput)
+            .nth(1)
+            .unwrap()
+            .focus();
+    };
+    search(&harness);
+    harness.step();
+    harness
+        .get_all_by_role(egui::accesskit::Role::TextInput)
+        .nth(1)
+        .unwrap()
+        .type_text("VAL");
+    for _ in 0..3 {
+        harness.step();
+    }
+    assert!(harness.query_by_label("value").is_some());
+    assert!(harness.query_by_label("other").is_none());
 }

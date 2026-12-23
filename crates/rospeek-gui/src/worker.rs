@@ -4,7 +4,7 @@ use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use egui::Context;
-use rospeek_core::{BagStats, RawMessage, RosPeekResult, SchemaSet, Topic};
+use rospeek_core::{BagStats, ExportFormat, RawMessage, RosPeekResult, SchemaSet, Topic};
 
 use crate::backend::Backend;
 
@@ -25,27 +25,41 @@ pub struct Page {
 }
 
 pub enum Event {
-    Opened { stats: BagStats, topics: Vec<Topic> },
+    Opened {
+        stats: BagStats,
+        topics: Vec<Topic>,
+    },
     OpenFailed(String),
     Page(Page),
+    /// Path to the exported file.
+    Exported(Result<PathBuf, String>),
 }
 
 /// Handle of the thread, which stops when this is dropped.
 pub struct Worker {
+    path: PathBuf,
     requests: Sender<PageRequest>,
     events: Receiver<Event>,
+    /// Sender for the threads to export.
+    event_tx: Sender<Event>,
 }
 
 impl Worker {
     /// Starts the thread and opens a bag in it.
     pub fn open<B: Backend + 'static>(ctx: &Context, path: PathBuf) -> Self {
         let (request_tx, requests) = unbounded();
-        let (events, event_rx) = unbounded();
+        let (event_tx, event_rx) = unbounded();
+        let worker = Self {
+            path: path.clone(),
+            requests: request_tx,
+            events: event_rx,
+            event_tx: event_tx.clone(),
+        };
 
         let ctx = ctx.clone();
         std::thread::spawn(move || {
             let send = |event| {
-                let sent = events.send(event).is_ok();
+                let sent = event_tx.send(event).is_ok();
                 ctx.request_repaint();
                 sent
             };
@@ -67,10 +81,25 @@ impl Worker {
             }
         });
 
-        Self {
-            requests: request_tx,
-            events: event_rx,
-        }
+        worker
+    }
+
+    /// Exports a topic in another thread, so that messages can be browsed in the meantime.
+    pub fn export<B: Backend + 'static>(
+        &self,
+        ctx: &Context,
+        topic: String,
+        format: ExportFormat,
+        destination: PathBuf,
+    ) {
+        let (bag, events, ctx) = (self.path.clone(), self.event_tx.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let result = B::open(bag)
+                .and_then(|backend| backend.export(&topic, format, &destination))
+                .map(|()| destination);
+            let _ = events.send(Event::Exported(to_message(result)));
+            ctx.request_repaint();
+        });
     }
 
     pub fn request(&self, request: PageRequest) {

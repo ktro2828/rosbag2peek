@@ -28,6 +28,11 @@ impl From<&[u8]> for Endianness {
     }
 }
 
+/// Skips the first 4 bytes, which are the header. Broken data without it is regarded as empty.
+fn skip_header(data: &[u8]) -> &[u8] {
+    data.get(4..).unwrap_or_default()
+}
+
 pub struct CdrDecoder<'a> {
     endianness: Endianness,
     cursor: Cursor<&'a [u8]>,
@@ -42,7 +47,7 @@ impl<'a> CdrDecoder<'a> {
     pub fn new(data: &'a [u8]) -> Self {
         Self {
             endianness: Endianness::from(data),
-            cursor: Cursor::new(&data[4..]), // first 4bytes are header, so skip them
+            cursor: Cursor::new(skip_header(data)),
             schemas: HashMap::new(),
         }
     }
@@ -65,7 +70,7 @@ impl<'a> CdrDecoder<'a> {
     /// * `data` - CDR-encoded data
     pub fn reset(&mut self, data: &'a [u8]) -> &mut Self {
         self.endianness = Endianness::from(data);
-        self.cursor = Cursor::new(&data[4..]);
+        self.cursor = Cursor::new(skip_header(data));
         self
     }
 
@@ -130,7 +135,9 @@ impl<'a> CdrDecoder<'a> {
             _ => 0,
         };
 
-        let mut items = Vec::with_capacity(length);
+        // the length can be broken, while an element has at least one byte
+        let remaining = self.cursor.get_ref().len() - self.cursor.position() as usize;
+        let mut items = Vec::with_capacity(length.min(remaining));
         for _ in 0..length {
             items.push(self.decode_primitive(field)?);
         }
