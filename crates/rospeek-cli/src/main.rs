@@ -3,7 +3,11 @@ mod command;
 use clap::Parser;
 use rospeek_core::{RosPeekResult, try_decode_csv, try_decode_json};
 use rospeek_gui::{create_reader, spawn_app};
-use std::{collections::BTreeMap, fs::File};
+use std::{
+    collections::BTreeMap,
+    fs::File,
+    io::{BufWriter, Write},
+};
 
 use crate::command::{Command, DumpFormat};
 
@@ -75,9 +79,11 @@ fn main() -> RosPeekResult<()> {
             let filename = match format {
                 DumpFormat::Json => {
                     let filename = topic.trim_start_matches('/').replace('/', ".") + ".json";
-                    let writer = File::create(&filename)?;
+                    // serde_json writes each token separately, so buffering is necessary
+                    let mut writer = BufWriter::new(File::create(&filename)?);
                     let values = try_decode_json(reader, &topic, since, until, limit, offset)?;
-                    serde_json::to_writer_pretty(writer, &values)?;
+                    serde_json::to_writer_pretty(&mut writer, &values)?;
+                    writer.flush()?;
                     filename
                 }
                 DumpFormat::Csv => {
