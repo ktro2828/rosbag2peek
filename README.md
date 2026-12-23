@@ -73,7 +73,7 @@ cargo install --path crates/rospeek-cli --no-default-features
 | [`rospeek show`](#-message-list)      | List the timestamp and size of messages        |
 | [`rospeek dump`](#-decode-and-export) | Decode messages and dump them into JSON or CSV |
 | [`rospeek tui`](#-tui)                | Browse a bag file in the terminal              |
-| [`rospeek app`](#-gui)                | Spawn the GUI application                      |
+| [`rospeek gui`](#-gui)                | Browse a bag file in the GUI application       |
 
 💡 Run `rospeek <COMMAND> -h` to see all options.
 
@@ -129,10 +129,10 @@ Messages, search, export, plots of numeric fields, and playback are available li
 
 ```bash
 # Open a bag from the application, or drop it on the window
-rospeek app
+rospeek gui
 
 # Open a bag at startup
-rospeek app <BAG_FILE>
+rospeek gui <BAG_FILE>
 ```
 
 - 🌳 **Browse** messages as a tree, search fields, and copy values
