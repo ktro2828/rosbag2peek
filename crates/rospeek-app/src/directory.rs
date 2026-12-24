@@ -36,6 +36,19 @@ impl DirectoryReader {
             .find(|topic| topic.name == name)
             .with_context(|| format!("Topic not found: {name}"))
     }
+
+    fn merge_times(
+        &self,
+        read: impl Fn(&dyn BagReader) -> RosPeekResult<HashMap<String, Vec<u64>>>,
+    ) -> RosPeekResult<HashMap<String, Vec<u64>>> {
+        let mut merged = HashMap::<String, Vec<u64>>::new();
+        for file in &self.files {
+            for (topic, times) in read(file.reader.as_ref())? {
+                merged.entry(topic).or_default().extend(times);
+            }
+        }
+        Ok(merged)
+    }
 }
 
 impl BagReader for DirectoryReader {
@@ -89,13 +102,11 @@ impl BagReader for DirectoryReader {
     }
 
     fn read_timestamps(&self) -> RosPeekResult<HashMap<String, Vec<u64>>> {
-        let mut merged = HashMap::<String, Vec<u64>>::new();
-        for file in &self.files {
-            for (topic, timestamps) in file.reader.read_timestamps()? {
-                merged.entry(topic).or_default().extend(timestamps);
-            }
-        }
-        Ok(merged)
+        self.merge_times(|reader| reader.read_timestamps())
+    }
+
+    fn read_log_times(&self) -> RosPeekResult<HashMap<String, Vec<u64>>> {
+        self.merge_times(|reader| reader.read_log_times())
     }
 
     fn read_messages_range(

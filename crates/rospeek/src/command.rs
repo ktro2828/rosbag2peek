@@ -1,6 +1,9 @@
 use std::path::PathBuf;
 
 use clap::{Subcommand, ValueEnum};
+use rospeek_app::health::ExpectedRate;
+
+use crate::check::{parse_expected_rate, parse_positive};
 
 /// Output file format for the dump command.
 #[derive(Debug, Clone, ValueEnum)]
@@ -71,6 +74,49 @@ pub(crate) enum Command {
 
         #[arg(long, help = "Number of messages to skip after filtering")]
         offset: Option<usize>,
+    },
+
+    /// Check the rate of topics and find gaps, for periodic topics
+    ///
+    /// Exits with 1 if any problems are found, and with 2 if the check fails.
+    Check {
+        #[arg(
+            value_name = "BAG",
+            help = "Path to the bag directory or [.db3, .mcap] file"
+        )]
+        bag: PathBuf,
+
+        #[arg(
+            short,
+            long,
+            help = "Topic to check, which can be repeated [default: all topics]"
+        )]
+        topic: Vec<String>,
+
+        #[arg(
+            long,
+            value_name = "TOPIC=HZ",
+            value_parser = parse_expected_rate,
+            help = "Expected rate of a topic (e.g. /imu=100), which can be repeated"
+        )]
+        expect_rate: Vec<ExpectedRate>,
+
+        #[arg(
+            long,
+            value_name = "PERCENT",
+            value_parser = parse_positive,
+            default_value = "10",
+            help = "Allowed difference from the expected rate"
+        )]
+        rate_tolerance: f64,
+
+        #[arg(
+            long,
+            value_name = "SEC",
+            value_parser = parse_positive,
+            help = "Maximum interval of messages [default: 5 times the period, at least 0.5]"
+        )]
+        max_gap: Option<f64>,
     },
 
     /// Browse a bag in the terminal
