@@ -78,3 +78,56 @@ fn test_dump_with_closed_stdout() {
     let json = fs::read_to_string(dir.path().join("test_topic.json")).unwrap();
     assert!(json.contains("\"hi\""), "{json}");
 }
+
+fn run(args: &[&str], dir: &Path) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_rospeek"))
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap()
+}
+
+fn assert_error(output: &Output, expected: &str) {
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "");
+    assert_eq!(String::from_utf8_lossy(&output.stderr), expected);
+}
+
+#[test]
+fn test_unknown_topic() {
+    let dir = tempfile::tempdir().unwrap();
+    write_bag(dir.path());
+    for command in ["show", "dump"] {
+        let output = run(&[command, "test.mcap", "-t", "/test_topc"], dir.path());
+        assert_error(
+            &output,
+            "error: topic not found: /test_topc\n\n  \
+             Did you mean `/test_topic`?\n  \
+             Run `rospeek info test.mcap` to list all topics.\n",
+        );
+    }
+}
+
+#[test]
+fn test_missing_bag() {
+    let dir = tempfile::tempdir().unwrap();
+    for bag in ["missing.mcap", "missing.db3"] {
+        let output = run(&["info", bag], dir.path());
+        assert_eq!(output.status.code(), Some(1));
+        // the rest of the message depends on the OS
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let expected = format!("error: failed to open {bag}: ");
+        assert!(stderr.starts_with(&expected), "{stderr}");
+        assert!(!dir.path().join(bag).exists());
+    }
+}
+
+#[test]
+fn test_unsupported_bag() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("test.txt"), "").unwrap();
+    assert_error(
+        &run(&["info", "test.txt"], dir.path()),
+        "error: failed to open test.txt: Unsupported bag format, expected .mcap or .db3\n",
+    );
+}

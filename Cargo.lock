@@ -3604,12 +3604,14 @@ dependencies = [
 name = "rospeek"
 version = "0.1.1"
 dependencies = [
+ "anyhow",
  "clap",
  "mcap",
  "rospeek-app",
  "rospeek-core",
  "rospeek-gui",
  "rospeek-tui",
+ "strsim",
  "tempfile",
 ]
 

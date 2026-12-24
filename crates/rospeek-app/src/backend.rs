@@ -1,4 +1,4 @@
-use std::{collections::HashMap, path::Path, sync::Mutex};
+use std::{collections::HashMap, fs, path::Path, sync::Mutex};
 
 use anyhow::bail;
 use rospeek_core::{
@@ -93,10 +93,13 @@ impl Backend for ReaderBackend {
 }
 
 pub fn create_reader<P: AsRef<Path>>(bag: P) -> RosPeekResult<Box<dyn BagReader>> {
+    // report a missing file as it is, regardless of the format
+    fs::metadata(&bag)?;
+
     let reader: Box<dyn BagReader> = match bag.as_ref().extension().and_then(|ext| ext.to_str()) {
         Some("db3") => Box::new(Db3Reader::open(bag)?),
         Some("mcap") => Box::new(McapReader::open(bag)?),
-        _ => bail!("Unsupported bag format: {}", bag.as_ref().display()),
+        _ => bail!("Unsupported bag format, expected .mcap or .db3"),
     };
 
     Ok(reader)
