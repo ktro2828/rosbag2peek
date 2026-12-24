@@ -1,9 +1,11 @@
-//! Checks whether topics are recorded as expected, from the time of messages.
+//! Checks whether topics are recorded as expected, from the time and size of messages.
 
 use std::{
     collections::{BTreeSet, HashMap},
     fmt,
 };
+
+use rospeek_core::MessageInfo;
 
 use crate::format::format_time;
 
@@ -50,6 +52,8 @@ pub struct RateStats {
 pub struct TopicHealth {
     pub name: String,
     pub count: usize,
+    /// Total size of messages in bytes.
+    pub size: u64,
     /// `None` if messages are too few or have the same time.
     pub rate: Option<RateStats>,
     /// Maximum interval allowed in seconds, or `None` if gaps are not checked.
@@ -106,6 +110,10 @@ impl fmt::Display for Problem {
 pub struct Report {
     /// Results of topics, sorted by the name.
     pub topics: Vec<TopicHealth>,
+    /// Total size of messages in bytes, including topics that are not checked.
+    pub total_size: u64,
+    /// Time from the first message to the last one in the bag.
+    pub duration_sec: f64,
     /// Whether the bag has no messages at all, which is also a problem.
     pub is_empty: bool,
 }
@@ -116,7 +124,7 @@ impl Report {
     }
 }
 
-/// Checks topics from the time of messages.
+/// Checks topics from the information of messages.
 ///
 /// Gaps are detected only in topics whose period is known or which are specified with the maximum
 /// interval, because others such as logs are silent by nature. Topics that start late are not
@@ -124,17 +132,19 @@ impl Report {
 ///
 /// # Arguments
 /// * `topics` - Names of all topics in the bag, including the ones without messages.
-/// * `times` - Time of messages by the topic name, which must be of the same clock.
+/// * `messages` - Information of messages by the topic name.
 /// * `options` - Options of the check.
 pub fn check(
     topics: impl IntoIterator<Item = String>,
-    mut times: HashMap<String, Vec<u64>>,
+    mut messages: HashMap<String, Vec<MessageInfo>>,
     options: &CheckOptions,
 ) -> Report {
     // the end is decided from all topics, even if only some of them are checked
-    let end_ns = times.values().flatten().copied().max();
+    let times = || messages.values().flatten().map(|message| message.log_time);
+    let (start_ns, end_ns) = (times().min(), times().max());
+    let total_size = to_size(messages.values().flatten());
 
-    let registered: BTreeSet<_> = topics.into_iter().chain(times.keys().cloned()).collect();
+    let registered: BTreeSet<_> = topics.into_iter().chain(messages.keys().cloned()).collect();
     let expected_topics = options.expected_rates.iter().map(|rate| &rate.topic);
     let specified: BTreeSet<_> = options
         .topics
@@ -150,8 +160,8 @@ pub fn check(
     let topics = targets
         .into_iter()
         .map(|name| {
-            let times = times.remove(&name).unwrap_or_default();
-            if times.is_empty() {
+            let messages = messages.remove(&name).unwrap_or_default();
+            if messages.is_empty() {
                 let problem = match registered.contains(&name) {
                     true => Problem::Empty,
                     false => Problem::Missing,
@@ -161,30 +171,34 @@ pub fn check(
                 return TopicHealth {
                     name,
                     count: 0,
+                    size: 0,
                     rate: None,
                     max_gap_sec: None,
                     problems: is_problem.then_some(problem).into_iter().collect(),
                 };
             }
             let is_specified = specified.contains(&name);
-            check_topic(name, times, end_ns.unwrap_or(0), is_specified, options)
+            check_topic(name, &messages, end_ns.unwrap_or(0), is_specified, options)
         })
         .collect();
 
     Report {
         topics,
+        total_size,
+        duration_sec: to_sec(start_ns.unwrap_or(0), end_ns.unwrap_or(0)),
         is_empty: end_ns.is_none(),
     }
 }
 
 fn check_topic(
     name: String,
-    mut times: Vec<u64>,
+    messages: &[MessageInfo],
     end_ns: u64,
     is_specified: bool,
     options: &CheckOptions,
 ) -> TopicHealth {
     // messages are not always stored in the order of time
+    let mut times: Vec<_> = messages.iter().map(|message| message.log_time).collect();
     times.sort_unstable();
     let rate = to_rate(&times);
     let expected_hz = options
@@ -227,7 +241,8 @@ fn check_topic(
 
     TopicHealth {
         name,
-        count: times.len(),
+        count: messages.len(),
+        size: to_size(messages),
         rate,
         max_gap_sec,
         problems,
@@ -271,6 +286,10 @@ fn to_rate(timestamps: &[u64]) -> Option<RateStats> {
     })
 }
 
+fn to_size<'a>(messages: impl IntoIterator<Item = &'a MessageInfo>) -> u64 {
+    messages.into_iter().map(|message| message.size).sum()
+}
+
 fn to_sec(start_ns: u64, end_ns: u64) -> f64 {
     end_ns.saturating_sub(start_ns) as f64 / 1e9
 }
@@ -286,10 +305,18 @@ mod tests {
         (start..end).step_by(100).map(|ms| ms * MS).collect()
     }
 
+    /// Returns messages of 10 bytes.
+    fn to_messages(times: Vec<u64>) -> Vec<MessageInfo> {
+        let times = times.into_iter();
+        times
+            .map(|log_time| MessageInfo { log_time, size: 10 })
+            .collect()
+    }
+
     fn check_topics(topics: &[(&str, Vec<u64>)], options: &CheckOptions) -> Vec<TopicHealth> {
-        let times = topics.iter().cloned();
-        let times = times.map(|(k, v)| (k.to_string(), v)).collect();
-        check(Vec::new(), times, options).topics
+        let topics = topics.iter().cloned();
+        let messages = topics.map(|(name, times)| (name.to_string(), to_messages(times)));
+        check(Vec::new(), messages.collect(), options).topics
     }
 
     fn problems(timestamps: Vec<u64>, options: &CheckOptions) -> Vec<Problem> {
@@ -428,8 +455,9 @@ mod tests {
     #[test]
     fn test_topic_without_messages() {
         let check = |options| {
-            let times = HashMap::from([("/a".to_string(), every_100ms(0, 1_000))]);
-            check(["/a", "/quiet"].map(String::from), times, &options)
+            let messages = to_messages(every_100ms(0, 1_000));
+            let messages = HashMap::from([("/a".to_string(), messages)]);
+            check(["/a", "/quiet"].map(String::from), messages, &options)
         };
         let report = check(CheckOptions::default());
         assert_eq!(report.topics[1].name, "/quiet");
@@ -447,6 +475,23 @@ mod tests {
             let quiet = report.topics.last().unwrap();
             assert_eq!(quiet.problems, [Problem::Empty]);
         }
+    }
+
+    #[test]
+    fn test_size() {
+        let messages = HashMap::from([
+            ("/a".to_string(), to_messages(every_100ms(0, 1_000))),
+            ("/b".to_string(), to_messages(every_100ms(500, 4_001))),
+        ]);
+        let options = CheckOptions {
+            topics: vec!["/a".to_string()],
+            ..Default::default()
+        };
+        let report = check(Vec::new(), messages, &options);
+        assert_eq!(report.topics[0].size, 100);
+        // topics that are not checked are also included
+        assert_eq!(report.total_size, 100 + 360);
+        assert_eq!(report.duration_sec, 4.0);
     }
 
     #[test]

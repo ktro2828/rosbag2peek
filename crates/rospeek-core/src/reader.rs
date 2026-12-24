@@ -5,7 +5,7 @@ use std::{
     path::Path,
 };
 
-use crate::{MessageDefinition, RawMessage, RosPeekResult, Topic};
+use crate::{MessageDefinition, MessageInfo, RawMessage, RosPeekResult, Topic};
 
 pub trait BagReader: Send {
     /// Opens a bag file at the given path.
@@ -65,15 +65,25 @@ pub trait BagReader: Send {
             .collect()
     }
 
-    /// Reads the time when messages were recorded, which is different from the one of
-    /// [`BagReader::read_timestamps`] if the bag also has the time when they were published.
+    /// Reads the recorded time and the size of all messages without keeping their data.
     ///
-    /// All of them are of the same clock, while publishers can have their own clocks.
+    /// The default implementation uses [`RawMessage::timestamp`] as the recorded time, so that
+    /// readers must override it if the timestamp is of another clock.
     ///
     /// # Returns
-    /// A result containing the time by the topic name or an error.
-    fn read_log_times(&self) -> RosPeekResult<HashMap<String, Vec<u64>>> {
-        self.read_timestamps()
+    /// A result containing information of messages by the topic name or an error.
+    fn read_message_infos(&self) -> RosPeekResult<HashMap<String, Vec<MessageInfo>>> {
+        self.topics()?
+            .into_iter()
+            .map(|topic| {
+                let messages = self.read_messages(&topic.name)?;
+                let infos = messages.iter().map(|message| MessageInfo {
+                    log_time: message.timestamp,
+                    size: message.data.len() as u64,
+                });
+                Ok((topic.name, infos.collect()))
+            })
+            .collect()
     }
 
     /// Reads messages from the bag file within optional bounds, with optional paging.

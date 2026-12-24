@@ -6,8 +6,8 @@ use std::{
 
 use anyhow::{Context, bail};
 use rospeek_core::{
-    BagReader, BagStats, MessageDefinition, RawMessage, RosPeekResult, Topic, ns_to_iso,
-    to_duration_sec,
+    BagReader, BagStats, MessageDefinition, MessageInfo, RawMessage, RosPeekResult, Topic,
+    ns_to_iso, to_duration_sec,
 };
 use yaml_rust2::YamlLoader;
 
@@ -37,14 +37,15 @@ impl DirectoryReader {
             .with_context(|| format!("Topic not found: {name}"))
     }
 
-    fn merge_times(
+    /// Reads all files, and concatenates the results of each topic.
+    fn merge_files<T>(
         &self,
-        read: impl Fn(&dyn BagReader) -> RosPeekResult<HashMap<String, Vec<u64>>>,
-    ) -> RosPeekResult<HashMap<String, Vec<u64>>> {
-        let mut merged = HashMap::<String, Vec<u64>>::new();
+        read: impl Fn(&dyn BagReader) -> RosPeekResult<HashMap<String, Vec<T>>>,
+    ) -> RosPeekResult<HashMap<String, Vec<T>>> {
+        let mut merged = HashMap::<String, Vec<T>>::new();
         for file in &self.files {
-            for (topic, times) in read(file.reader.as_ref())? {
-                merged.entry(topic).or_default().extend(times);
+            for (topic, values) in read(file.reader.as_ref())? {
+                merged.entry(topic).or_default().extend(values);
             }
         }
         Ok(merged)
@@ -102,11 +103,11 @@ impl BagReader for DirectoryReader {
     }
 
     fn read_timestamps(&self) -> RosPeekResult<HashMap<String, Vec<u64>>> {
-        self.merge_times(|reader| reader.read_timestamps())
+        self.merge_files(|reader| reader.read_timestamps())
     }
 
-    fn read_log_times(&self) -> RosPeekResult<HashMap<String, Vec<u64>>> {
-        self.merge_times(|reader| reader.read_log_times())
+    fn read_message_infos(&self) -> RosPeekResult<HashMap<String, Vec<MessageInfo>>> {
+        self.merge_files(|reader| reader.read_message_infos())
     }
 
     fn read_messages_range(
