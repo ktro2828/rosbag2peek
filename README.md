@@ -78,10 +78,12 @@ cargo install --path crates/rospeek
 | [`rospeek info`](#-bag-overview)      | Show the overview of a bag and list topics     |
 | [`rospeek show`](#-message-list)      | List the timestamp and size of messages        |
 | [`rospeek dump`](#-decode-and-export) | Decode messages and dump them into JSON or CSV |
-| [`rospeek tui`](#-tui)                | Browse a bag file in the terminal              |
-| [`rospeek gui`](#-gui)                | Browse a bag file in the GUI application       |
+| [`rospeek tui`](#-tui)                | Browse a bag in the terminal              |
+| [`rospeek gui`](#-gui)                | Browse a bag in the GUI application       |
 
 💡 Run `rospeek <COMMAND> -h` to see all options.
+
+`<BAG>` is a `.mcap` or `.db3` file, or the directory made by `ros2 bag record`. Split files in the directory are read as one bag.
 
 ### 🔍 Bag overview
 
@@ -118,16 +120,16 @@ error: topic not found: /test_topc
 
 ```bash
 # Dump all messages of /foo/bar into foo.bar.json
-rospeek dump <BAG_FILE> -t /foo/bar
+rospeek dump <BAG> -t /foo/bar
 
 # Dump into foo.bar.csv
-rospeek dump <BAG_FILE> -t /foo/bar -f csv
+rospeek dump <BAG> -t /foo/bar -f csv
 
 # Dump messages between two timestamps in nanoseconds
-rospeek dump <BAG_FILE> -t /foo/bar --since 1640995200000000000 --until 1640995260000000000
+rospeek dump <BAG> -t /foo/bar --since 1640995200000000000 --until 1640995260000000000
 
 # Skip 200 messages and dump the next 100
-rospeek dump <BAG_FILE> -t /foo/bar --offset 200 --limit 100
+rospeek dump <BAG> -t /foo/bar --offset 200 --limit 100
 ```
 
 The output file is saved in the current directory, and named after the topic with its namespaces separated by dots.
@@ -136,7 +138,7 @@ The output file is saved in the current directory, and named after the topic wit
 
 ```bash
 # Browse topics and messages in the terminal, which also works over SSH
-rospeek tui <BAG_FILE>
+rospeek tui <BAG>
 ```
 
 Messages, search, export, plots of numeric fields, and playback are available like the GUI. Press `?` to see all keys.
@@ -148,7 +150,7 @@ Messages, search, export, plots of numeric fields, and playback are available li
 rospeek gui
 
 # Open a bag at startup
-rospeek gui <BAG_FILE>
+rospeek gui <BAG>
 ```
 
 - 🌳 **Browse** messages as a tree, search fields, and copy values
