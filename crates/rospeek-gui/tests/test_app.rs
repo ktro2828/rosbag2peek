@@ -128,6 +128,8 @@ fn wait_for(harness: &mut AppHarness, label: &str) {
 }
 
 fn click(harness: &mut AppHarness, label: &str) {
+    // the widget moves in the next frame if the layout has just changed, such as by loaded data
+    harness.step();
     harness.get_by_label(label).click();
     harness.step();
 }
