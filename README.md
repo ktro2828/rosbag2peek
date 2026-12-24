@@ -104,6 +104,16 @@ $ rospeek show test.db3 -t /test_topic --count 1
 [0] t = 1234567890 ns, 14 bytes
 ```
 
+If the topic is not found, similar names are suggested:
+
+```console
+$ rospeek show test.db3 -t /test_topc
+error: topic not found: /test_topc
+
+  Did you mean `/test_topic`?
+  Run `rospeek info test.db3` to list all topics.
+```
+
 ### 💾 Decode and export
 
 ```bash

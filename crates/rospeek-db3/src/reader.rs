@@ -6,7 +6,9 @@ use rospeek_core::{
     reader::{BagStats, StorageType},
     size_gb, to_duration_sec,
 };
-use rusqlite::{Connection, OptionalExtension, params_from_iter, types::Value as SqlValue};
+use rusqlite::{
+    Connection, OpenFlags, OptionalExtension, params_from_iter, types::Value as SqlValue,
+};
 
 pub struct Db3Reader {
     connection: rusqlite::Connection,
@@ -18,7 +20,9 @@ impl BagReader for Db3Reader {
     where
         Self: Sized,
     {
-        let connection = Connection::open(path.as_ref())?;
+        // SQLite creates an empty database by default if the file does not exist
+        let flags = OpenFlags::default() - OpenFlags::SQLITE_OPEN_CREATE;
+        let connection = Connection::open_with_flags(path.as_ref(), flags)?;
 
         let (start_ns, end_ns) = connection.query_row(
             "SELECT COALESCE(MIN(timestamp), 0), COALESCE(MAX(timestamp), 0) FROM messages",

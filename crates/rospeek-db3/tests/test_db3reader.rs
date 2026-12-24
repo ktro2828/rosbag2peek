@@ -100,3 +100,11 @@ fn test_message_definition() {
         .unwrap();
     assert_eq!(definition.text, "#\u{fffd}");
 }
+
+#[test]
+fn test_open_missing_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("missing.db3");
+    assert!(Db3Reader::open(&path).is_err());
+    assert!(!path.exists());
+}

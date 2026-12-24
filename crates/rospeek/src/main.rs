@@ -1,15 +1,21 @@
 mod command;
+mod topic;
 
+use anyhow::Context;
 use clap::Parser;
 use rospeek_app::backend::create_reader;
-use rospeek_core::{ExportFormat, RosPeekResult, export_topic};
+use rospeek_core::{BagReader, ExportFormat, RosPeekResult, export_topic};
 use std::{
     collections::BTreeMap,
     io::{self, BufWriter, ErrorKind, Write},
     path::Path,
+    process::ExitCode,
 };
 
-use crate::command::{Command, DumpFormat};
+use crate::{
+    command::{Command, DumpFormat},
+    topic::ensure_topic,
+};
 
 #[derive(Parser)]
 #[command(name = "rospeek", about = "Peek into rosbag files", long_about = None)]
@@ -27,12 +33,25 @@ fn print(write: impl FnOnce(&mut dyn Write) -> io::Result<()>) -> io::Result<()>
     }
 }
 
-fn main() -> RosPeekResult<()> {
-    let cli = Cli::parse();
+fn open_bag(bag: &Path) -> RosPeekResult<Box<dyn BagReader>> {
+    create_reader(bag).with_context(|| format!("failed to open {}", bag.display()))
+}
 
-    match cli.command {
+fn main() -> ExitCode {
+    match run(Cli::parse().command) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            // do not panic even if stderr is closed
+            let _ = writeln!(io::stderr(), "error: {e:#}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run(command: Command) -> RosPeekResult<()> {
+    match command {
         Command::Info { bag } => {
-            let reader = create_reader(bag)?;
+            let reader = open_bag(&bag)?;
 
             let stats = reader.stats();
             // group topics by namespace
@@ -70,7 +89,8 @@ fn main() -> RosPeekResult<()> {
             count,
             offset,
         } => {
-            let reader = create_reader(bag)?;
+            let reader = open_bag(&bag)?;
+            ensure_topic(reader.as_ref(), &bag, &topic)?;
 
             let messages = reader.read_messages_range(&topic, None, None, count, offset)?;
             print(|out| {
@@ -94,8 +114,10 @@ fn main() -> RosPeekResult<()> {
             limit,
             offset,
         } => {
+            let reader = open_bag(&bag)?;
+            ensure_topic(reader.as_ref(), &bag, &topic)?;
+
             print(|out| writeln!(out, ">> Start decoding: {topic}"))?;
-            let reader = create_reader(bag)?;
             print(|out| {
                 writeln!(
                     out,

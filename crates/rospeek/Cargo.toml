@@ -13,11 +13,13 @@ default = ["gui"]
 gui = ["dep:rospeek-gui"]
 
 [dependencies]
+anyhow = "1.0.100"
 clap = { version = "4.5.42", features = ["derive"] }
 rospeek-app = { workspace = true }
 rospeek-core = { workspace = true }
 rospeek-tui = { workspace = true }
 rospeek-gui = { workspace = true, optional = true }
+strsim = "0.11.1"
 
 [dev-dependencies]
 mcap = "0.23.2"
