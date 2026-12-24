@@ -169,14 +169,24 @@ fn test_check() {
     let output = run(&["check", "gap.mcap"], dir.path());
     assert_eq!(output.status.code(), Some(1));
     let expected = "\
-Topic      Count  Rate [Hz]  Jitter [ms]  Max gap [s]  Status
-/a            70       6.97       358.53        3.100  PROBLEM
-/b           100      10.00         0.00        0.100  ok
+Topic      Count  Rate [Hz]  Jitter [ms]  Max gap [s]        Size   Share     Bandwidth  Status
+/a            70       6.97       358.53        3.100       350 B   41.2%        35 B/s  PROBLEM
+/b           100      10.00         0.00        0.100       500 B   58.8%        51 B/s  ok
 
 /a: no messages for 3.100 s from 1970-01-01 00:00:01.900
 1 problem found
 ";
     assert_eq!(String::from_utf8_lossy(&output.stdout), expected);
+
+    let output = run(&["check", "gap.mcap", "--sort", "size"], dir.path());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let topics: Vec<_> = stdout
+        .lines()
+        .skip(1)
+        .take(2)
+        .map(|line| &line[..2])
+        .collect();
+    assert_eq!(topics, ["/b", "/a"]);
 
     for (args, code) in [
         (&["--topic", "/b"][..], 0),
@@ -244,4 +254,33 @@ fn test_check_with_clock_ahead() {
         let stdout = String::from_utf8_lossy(&output.stdout);
         assert_eq!(output.status.code(), Some(0), "{stdout}");
     }
+}
+
+#[test]
+fn test_check_bag_without_duration() {
+    // neither the share nor the bandwidth can be calculated
+    let dir = tempfile::tempdir().unwrap();
+    let mut writer = mcap::Writer::new(File::create(dir.path().join("a.mcap")).unwrap()).unwrap();
+    let channel_id = writer
+        .add_channel(0, "/a", "cdr", &BTreeMap::new())
+        .unwrap();
+    let header = MessageHeader {
+        channel_id,
+        sequence: 0,
+        log_time: 1,
+        publish_time: 1,
+    };
+    writer.write_to_known_channel(&header, &[]).unwrap();
+    writer.finish().unwrap();
+
+    let output = run(&["check", "a.mcap"], dir.path());
+    assert_eq!(output.status.code(), Some(0));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let row: Vec<_> = stdout.lines().nth(1).unwrap().split_whitespace().collect();
+    assert_eq!(
+        row,
+        [
+            "/a", "1", "-", "-", "-", "0", "B", "-", "-", "not", "periodic"
+        ]
+    );
 }

@@ -8,8 +8,8 @@ use std::{
 use mcap::{Channel, Message, MessageStream, Summary};
 use memmap2::Mmap;
 use rospeek_core::{
-    BagReader, BagStats, DefinitionEncoding, MessageDefinition, RawMessage, RosPeekResult,
-    StorageType, Topic, ns_to_iso, size_gb, to_duration_sec,
+    BagReader, BagStats, DefinitionEncoding, MessageDefinition, MessageInfo, RawMessage,
+    RosPeekResult, StorageType, Topic, ns_to_iso, size_gb, to_duration_sec,
 };
 
 pub struct McapReader {
@@ -24,22 +24,22 @@ impl McapReader {
         Ok(MessageStream::new(&self.mmap)?)
     }
 
-    /// Reads the time of all messages by the topic name.
-    fn read_times(
+    /// Converts all messages without keeping them, and groups the results by the topic name.
+    fn map_messages<T>(
         &self,
-        to_time: impl Fn(&Message) -> u64,
-    ) -> RosPeekResult<HashMap<String, Vec<u64>>> {
-        let mut times = HashMap::<String, Vec<u64>>::new();
+        convert: impl Fn(&Message) -> T,
+    ) -> RosPeekResult<HashMap<String, Vec<T>>> {
+        let mut topics = HashMap::<String, Vec<T>>::new();
         for message in self.as_stream()? {
             let message = message?;
             let topic = &message.channel.topic;
-            if let Some(times) = times.get_mut(topic) {
-                times.push(to_time(&message));
+            if let Some(values) = topics.get_mut(topic) {
+                values.push(convert(&message));
             } else {
-                times.insert(topic.clone(), vec![to_time(&message)]);
+                topics.insert(topic.clone(), vec![convert(&message)]);
             }
         }
-        Ok(times)
+        Ok(topics)
     }
 }
 
@@ -93,11 +93,14 @@ impl BagReader for McapReader {
     }
 
     fn read_timestamps(&self) -> RosPeekResult<HashMap<String, Vec<u64>>> {
-        self.read_times(|message| message.publish_time)
+        self.map_messages(|message| message.publish_time)
     }
 
-    fn read_log_times(&self) -> RosPeekResult<HashMap<String, Vec<u64>>> {
-        self.read_times(|message| message.log_time)
+    fn read_message_infos(&self) -> RosPeekResult<HashMap<String, Vec<MessageInfo>>> {
+        self.map_messages(|message| MessageInfo {
+            log_time: message.log_time,
+            size: message.data.len() as u64,
+        })
     }
 
     fn read_messages_range(

@@ -18,6 +18,21 @@ pub struct RawMessage {
     pub data: Vec<u8>,
 }
 
+/// Information of a recorded message without its data.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MessageInfo {
+    /// Time when the message was recorded in nanoseconds since the Unix epoch.
+    ///
+    /// All messages have the time of the same clock, while [`RawMessage::timestamp`] can be of the
+    /// clock of the publisher.
+    pub log_time: u64,
+    /// Size of the message data in bytes.
+    ///
+    /// It is the compressed size if messages were compressed one by one before they were stored,
+    /// but compression by the storage, such as chunks of MCAP, does not affect it.
+    pub size: u64,
+}
+
 /// Encoding of a message definition embedded in a bag file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DefinitionEncoding {

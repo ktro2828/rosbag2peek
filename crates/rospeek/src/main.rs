@@ -10,6 +10,7 @@ use rospeek_app::{
 };
 use rospeek_core::{BagReader, ExportFormat, RosPeekResult, export_topic};
 use std::{
+    cmp::Reverse,
     collections::BTreeMap,
     io::{self, BufWriter, ErrorKind, Write},
     path::Path,
@@ -18,7 +19,7 @@ use std::{
 
 use crate::{
     check::write_report,
-    command::{Command, DumpFormat},
+    command::{Command, DumpFormat, SortOrder},
     topic::ensure_topic,
 };
 
@@ -159,6 +160,7 @@ fn run(command: Command) -> RosPeekResult<ExitCode> {
             expect_rate,
             rate_tolerance,
             max_gap,
+            sort,
         } => {
             let options = CheckOptions {
                 topics: topic,
@@ -168,7 +170,10 @@ fn run(command: Command) -> RosPeekResult<ExitCode> {
             };
             let reader = open_bag(&bag)?;
             let topics = reader.topics()?.into_iter().map(|topic| topic.name);
-            let report = health::check(topics, reader.read_log_times()?, &options);
+            let mut report = health::check(topics, reader.read_message_infos()?, &options);
+            if matches!(sort, SortOrder::Size) {
+                report.topics.sort_by_key(|topic| Reverse(topic.size));
+            }
             print(|out| write_report(out, &report))?;
             if report.has_problems() {
                 return Ok(ExitCode::FAILURE);

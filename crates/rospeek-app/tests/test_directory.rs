@@ -2,7 +2,7 @@ use std::{collections::BTreeMap, fs, fs::File, path::Path};
 
 use mcap::records::MessageHeader;
 use rospeek_app::backend::create_reader;
-use rospeek_core::{BagReader, RosPeekResult};
+use rospeek_core::{BagReader, MessageInfo, RosPeekResult};
 
 /// Writes messages as pairs of the topic and the time, whose data is the time.
 fn write_mcap(path: &Path, messages: &[(&str, u64)]) {
@@ -95,6 +95,11 @@ fn test_read_messages() {
 
     assert_eq!(times(reader, None, None, None, None), [1, 2, 3, 4, 5]);
     assert_eq!(reader.read_timestamps().unwrap()["/a"], [1, 2, 3, 4, 5]);
+    let infos = (1..=5).map(|log_time| MessageInfo { log_time, size: 1 });
+    assert_eq!(
+        reader.read_message_infos().unwrap()["/a"],
+        infos.collect::<Vec<_>>()
+    );
     assert!(reader.read_messages("/c").is_err());
 
     // IDs of `/a` are different between files

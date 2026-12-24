@@ -14,6 +14,15 @@ pub(crate) enum DumpFormat {
     Csv,
 }
 
+/// Order of topics in the check command.
+#[derive(Debug, Clone, ValueEnum)]
+pub(crate) enum SortOrder {
+    /// Alphabetical order
+    Name,
+    /// Largest first
+    Size,
+}
+
 #[derive(Subcommand)]
 pub(crate) enum Command {
     /// Show bag information and list all topics in the bag
@@ -76,7 +85,7 @@ pub(crate) enum Command {
         offset: Option<usize>,
     },
 
-    /// Check the rate of topics and find gaps, for periodic topics
+    /// Check the rate and size of topics, and find gaps
     ///
     /// Exits with 1 if any problems are found, and with 2 if the check fails.
     Check {
@@ -117,6 +126,9 @@ pub(crate) enum Command {
             help = "Maximum interval of messages [default: 5 times the period, at least 0.5]"
         )]
         max_gap: Option<f64>,
+
+        #[arg(long, value_enum, default_value = "name", help = "Order of topics")]
+        sort: SortOrder,
     },
 
     /// Browse a bag in the terminal

@@ -33,6 +33,14 @@ pub fn format_size(gib: f64) -> String {
     }
 }
 
+/// Formats the size in bytes with the appropriate unit.
+pub fn format_bytes(bytes: u64) -> String {
+    match bytes {
+        0..1024 => format!("{bytes} B"),
+        _ => format_size(bytes as f64 / 1024f64.powi(3)),
+    }
+}
+
 /// Formats the duration in seconds with the appropriate units.
 pub fn format_duration(sec: f64) -> String {
     let total = sec as u64;
@@ -110,6 +118,14 @@ mod tests {
         assert_eq!(format_size(2.5), "2.50 GiB");
         assert_eq!(format_size(0.5), "512.0 MiB");
         assert_eq!(format_size(1.0 / 1024.0 / 1024.0), "1.0 KiB");
+    }
+
+    #[test]
+    fn test_format_bytes() {
+        assert_eq!(format_bytes(0), "0 B");
+        assert_eq!(format_bytes(1023), "1023 B");
+        assert_eq!(format_bytes(1536), "1.5 KiB");
+        assert_eq!(format_bytes(3 << 30), "3.00 GiB");
     }
 
     #[test]

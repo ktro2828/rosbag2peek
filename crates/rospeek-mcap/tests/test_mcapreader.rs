@@ -1,7 +1,7 @@
 use std::{collections::BTreeMap, fs::File, path::Path};
 
 use mcap::{WriteOptions, Writer, records::MessageHeader};
-use rospeek_core::{BagReader, DefinitionEncoding};
+use rospeek_core::{BagReader, DefinitionEncoding, MessageInfo};
 use rospeek_mcap::McapReader;
 
 /// Writes one message on `/topic` with the given schema.
@@ -15,7 +15,7 @@ fn write_mcap(path: &Path, type_name: &str, encoding: &str, definition: &[u8]) {
         channel_id,
         sequence: 0,
         log_time: 10,
-        publish_time: 10,
+        publish_time: 7,
     };
     writer
         .write_to_known_channel(&header, &[0x00, 0x01, 0x00, 0x00, 0x01])
@@ -161,4 +161,19 @@ fn test_empty_bag() {
     let reader = McapReader::open(&path).unwrap();
     assert_eq!(reader.stats().duration_sec, 0.0);
     assert!(reader.topics().unwrap().is_empty());
+}
+
+#[test]
+fn test_read_times_and_sizes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("test.mcap");
+    write_mcap(&path, "foo_msgs/msg/Foo", "ros2msg", b"uint8 data\n");
+
+    let reader = McapReader::open(&path).unwrap();
+    assert_eq!(reader.read_timestamps().unwrap()["/topic"], [7]);
+    let info = MessageInfo {
+        log_time: 10,
+        size: 5,
+    };
+    assert_eq!(reader.read_message_infos().unwrap()["/topic"], [info]);
 }

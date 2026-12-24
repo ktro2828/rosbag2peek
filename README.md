@@ -78,14 +78,14 @@ cargo install --path crates/rospeek
 
 ## 🚀 Usage
 
-| Command                               | Description                                    |
-| ------------------------------------- | ---------------------------------------------- |
-| [`rospeek info`](#-bag-overview)      | Show the overview of a bag and list topics     |
-| [`rospeek show`](#-message-list)      | List the timestamp and size of messages        |
-| [`rospeek dump`](#-decode-and-export) | Decode messages and dump them into JSON or CSV |
-| [`rospeek check`](#-health-check)     | Check the rate of topics and find gaps         |
-| [`rospeek tui`](#-tui)                | Browse a bag in the terminal                   |
-| [`rospeek gui`](#-gui)                | Browse a bag in the GUI application            |
+| Command                               | Description                                      |
+| ------------------------------------- | ------------------------------------------------ |
+| [`rospeek info`](#-bag-overview)      | Show the overview of a bag and list topics       |
+| [`rospeek show`](#-message-list)      | List the timestamp and size of messages          |
+| [`rospeek dump`](#-decode-and-export) | Decode messages and dump them into JSON or CSV   |
+| [`rospeek check`](#-health-check)     | Check the rate and size of topics, and find gaps |
+| [`rospeek tui`](#-tui)                | Browse a bag in the terminal                     |
+| [`rospeek gui`](#-gui)                | Browse a bag in the GUI application              |
 
 💡 Run `rospeek <COMMAND> -h` to see all options.
 
@@ -144,10 +144,10 @@ The output file is saved in the current directory, and named after the topic wit
 
 ```console
 $ rospeek check robot_demo -t /imu/data -t /gps/fix --expect-rate /odom=50
-Topic          Count  Rate [Hz]  Jitter [ms]  Max gap [s]  Status
-/gps/fix         261       4.35       481.33        7.971  PROBLEM
-/imu/data      6,000     100.00         0.82        0.012  ok
-/odom          3,000      50.00         1.62        0.024  ok
+Topic          Count  Rate [Hz]  Jitter [ms]  Max gap [s]        Size   Share     Bandwidth  Status
+/gps/fix         261       4.35       481.33        7.971    31.9 KiB    0.7%       544 B/s  PROBLEM
+/imu/data      6,000     100.00         0.82        0.012     1.9 MiB   40.5%    31.6 KiB/s  ok
+/odom          3,000      50.00         1.62        0.024     2.1 MiB   45.3%    35.4 KiB/s  ok
 
 /gps/fix: no messages for 7.971 s from 2026-01-01 09:00:20.030
 1 problem found
@@ -162,6 +162,8 @@ The following are reported as problems:
 - **Missing topics**: topics specified in the options but without messages
 
 Gaps and early stops are checked for periodic topics, and for topics with `--expect-rate`. `--max-gap` also applies to any topics specified with `-t`. Topics whose status is `not periodic` are not checked.
+
+`Size` is the total of messages before `.mcap` files are compressed, `Share` is its ratio to all topics in the bag, and `Bandwidth` is the average over the bag. Run with `--sort size` to find what takes up the bag. If the bag was recorded with `--compression-mode message`, they are based on the compressed size of messages.
 
 Specify the topics you need with `-t` in CI, because others can be silent by design. The time is when messages were recorded, not when they were published.
 

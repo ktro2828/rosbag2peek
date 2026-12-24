@@ -2,17 +2,47 @@ use std::{collections::HashMap, path::Path};
 
 use anyhow::anyhow;
 use rospeek_core::{
-    BagReader, DefinitionEncoding, MessageDefinition, RawMessage, RosPeekResult, Topic, ns_to_iso,
+    BagReader, DefinitionEncoding, MessageDefinition, MessageInfo, RawMessage, RosPeekResult,
+    Topic, ns_to_iso,
     reader::{BagStats, StorageType},
     size_gb, to_duration_sec,
 };
 use rusqlite::{
-    Connection, OpenFlags, OptionalExtension, params_from_iter, types::Value as SqlValue,
+    Connection, OpenFlags, OptionalExtension, Row, params_from_iter, types::Value as SqlValue,
 };
 
 pub struct Db3Reader {
     connection: rusqlite::Connection,
     stats: BagStats,
+}
+
+impl Db3Reader {
+    /// Converts columns of all messages in the order of time, and groups the results by the topic
+    /// name. The index of the columns starts from 1.
+    fn map_messages<T>(
+        &self,
+        columns: &str,
+        convert: impl Fn(&Row) -> rusqlite::Result<T>,
+    ) -> RosPeekResult<HashMap<String, Vec<T>>> {
+        let mut statement = self.connection.prepare(&format!(
+            r#"SELECT t.name, {columns} FROM messages m
+                    JOIN topics t ON t.id = m.topic_id
+                    ORDER BY m.timestamp ASC"#
+        ))?;
+        let mut rows = statement.query([])?;
+
+        let mut topics = HashMap::<String, Vec<T>>::new();
+        while let Some(row) = rows.next()? {
+            let topic = row.get_ref(0)?.as_str()?;
+            let value = convert(row)?;
+            if let Some(values) = topics.get_mut(topic) {
+                values.push(value);
+            } else {
+                topics.insert(topic.to_string(), vec![value]);
+            }
+        }
+        Ok(topics)
+    }
 }
 
 impl BagReader for Db3Reader {
@@ -112,24 +142,17 @@ impl BagReader for Db3Reader {
     }
 
     fn read_timestamps(&self) -> RosPeekResult<HashMap<String, Vec<u64>>> {
-        let mut statement = self.connection.prepare(
-            r#"SELECT t.name, m.timestamp FROM messages m
-                    JOIN topics t ON t.id = m.topic_id
-                    ORDER BY m.timestamp ASC"#,
-        )?;
-        let mut rows = statement.query([])?;
+        self.map_messages("m.timestamp", |row| row.get(1))
+    }
 
-        let mut timestamps = HashMap::<String, Vec<u64>>::new();
-        while let Some(row) = rows.next()? {
-            let topic = row.get_ref(0)?.as_str()?;
-            let time = row.get(1)?;
-            if let Some(times) = timestamps.get_mut(topic) {
-                times.push(time);
-            } else {
-                timestamps.insert(topic.to_string(), vec![time]);
-            }
-        }
-        Ok(timestamps)
+    fn read_message_infos(&self) -> RosPeekResult<HashMap<String, Vec<MessageInfo>>> {
+        // SQLite returns the length without reading the data
+        self.map_messages("m.timestamp, LENGTH(m.data)", |row| {
+            Ok(MessageInfo {
+                log_time: row.get(1)?,
+                size: row.get(2)?,
+            })
+        })
     }
 
     fn read_messages_range(

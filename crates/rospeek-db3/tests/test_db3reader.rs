@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use std::path::Path;
 
-use rospeek_core::{BagReader, DefinitionEncoding};
+use rospeek_core::{BagReader, DefinitionEncoding, MessageInfo};
 use rospeek_db3::Db3Reader;
 
 mod generate_db3;
@@ -34,6 +34,14 @@ fn test_read_messages() {
     assert_eq!(
         reader.read_timestamps().unwrap(),
         HashMap::from([("/test_topic".to_string(), vec![1234567890])])
+    );
+    let info = MessageInfo {
+        log_time: 1234567890,
+        size: messages[0].data.len() as u64,
+    };
+    assert_eq!(
+        reader.read_message_infos().unwrap(),
+        HashMap::from([("/test_topic".to_string(), vec![info])])
     );
     assert_eq!(
         messages[0].data,

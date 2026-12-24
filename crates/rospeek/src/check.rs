@@ -1,7 +1,7 @@
 use std::io::{self, Write};
 
 use rospeek_app::{
-    format::format_count,
+    format::{format_bytes, format_count},
     health::{ExpectedRate, Report},
 };
 
@@ -32,8 +32,8 @@ pub(crate) fn write_report(out: &mut dyn Write, report: &Report) -> io::Result<(
         .max(5);
     writeln!(
         out,
-        "{:width$}  {:>9}  {:>9}  {:>11}  {:>11}  Status",
-        "Topic", "Count", "Rate [Hz]", "Jitter [ms]", "Max gap [s]"
+        "{:width$}  {:>9}  {:>9}  {:>11}  {:>11}  {:>10}  {:>6}  {:>12}  Status",
+        "Topic", "Count", "Rate [Hz]", "Jitter [ms]", "Max gap [s]", "Size", "Share", "Bandwidth"
     )?;
     for topic in topics {
         let [rate, jitter, max_gap] = match &topic.rate {
@@ -43,6 +43,16 @@ pub(crate) fn write_report(out: &mut dyn Write, report: &Report) -> io::Result<(
                 format!("{:.3}", rate.max_interval_sec),
             ],
             None => ["-"; 3].map(String::from),
+        };
+        let share = match report.total_size {
+            0 => "-".to_string(),
+            total => format!("{:.1}%", topic.size as f64 / total as f64 * 100.0),
+        };
+        let bandwidth = if report.duration_sec > 0.0 {
+            let bytes = (topic.size as f64 / report.duration_sec).round() as u64;
+            format!("{}/s", format_bytes(bytes))
+        } else {
+            "-".to_string()
         };
         let status = if !topic.problems.is_empty() {
             "PROBLEM"
@@ -56,9 +66,10 @@ pub(crate) fn write_report(out: &mut dyn Write, report: &Report) -> io::Result<(
         };
         writeln!(
             out,
-            "{:width$}  {:>9}  {rate:>9}  {jitter:>11}  {max_gap:>11}  {status}",
+            "{:width$}  {:>9}  {rate:>9}  {jitter:>11}  {max_gap:>11}  {:>10}  {share:>6}  {bandwidth:>12}  {status}",
             topic.name,
             format_count(topic.count as u64),
+            format_bytes(topic.size),
         )?;
     }
 
