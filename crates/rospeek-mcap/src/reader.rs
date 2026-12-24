@@ -94,7 +94,7 @@ impl BagReader for McapReader {
     }
 
     fn read_timestamps(&self) -> RosPeekResult<HashMap<String, Vec<u64>>> {
-        self.map_messages(|message| message.publish_time)
+        self.map_messages(|message| message.log_time)
     }
 
     fn read_message_infos(
@@ -139,7 +139,9 @@ impl BagReader for McapReader {
                 continue;
             }
 
-            let ts = message.publish_time;
+            // the publish time is not used, because clocks of publishers can be different from the
+            // one of the recorder, which the start and end of the bag are based on
+            let ts = message.log_time;
             if let Some(start) = start_ns
                 && ts < start
             {

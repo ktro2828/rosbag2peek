@@ -86,8 +86,8 @@ impl Timeline {
     }
 }
 
-/// Returns the division including the time. Messages can be published before the start of the
-/// recording, such as latched ones, so that the time out of the range is put in the edge.
+/// Returns the division including the time. The time out of the range is put in the edge, in case
+/// the start and end stored in the bag are wrong.
 fn to_bin(time_ns: u64, start_ns: u64, end_ns: u64) -> usize {
     let duration = end_ns.saturating_sub(start_ns).max(1);
     let elapsed = time_ns.saturating_sub(start_ns).min(duration);
