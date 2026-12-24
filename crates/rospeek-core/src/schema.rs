@@ -120,6 +120,18 @@ impl SchemaSet {
         &self.root
     }
 
+    /// Returns whether the message starts with a stamp, which is `std_msgs/msg/Header` or a field
+    /// named `stamp`. Such a stamp can be read by [`read_stamp`](crate::read_stamp).
+    pub fn is_stamped(&self) -> bool {
+        self.root.fields.first().is_some_and(|field| {
+            let FieldType::Object(type_name) = &field.field_type else {
+                return false;
+            };
+            type_name == "std_msgs/msg/Header"
+                || (type_name == "builtin_interfaces/msg/Time" && field.name == "stamp")
+        })
+    }
+
     pub(crate) fn schemas(&self) -> &HashMap<String, Arc<MessageSchema>> {
         &self.schemas
     }

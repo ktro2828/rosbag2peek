@@ -1,4 +1,7 @@
-use rospeek_core::{CdrDecoder, FieldType, MessageField, MessageSchema};
+use rospeek_core::{
+    CdrDecoder, DefinitionEncoding, FieldType, MessageDefinition, MessageField, MessageSchema,
+    SchemaSet, read_stamp,
+};
 
 #[test]
 fn test_decode_time() {
@@ -109,5 +112,46 @@ fn test_decode_broken_data() {
         &[0x00, 0x01, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0x01],
     ] {
         assert!(CdrDecoder::new(data).decode(&schema).is_err());
+    }
+}
+
+#[test]
+fn test_read_stamp() {
+    let little = [0, 1, 0, 0, 2, 0, 0, 0, 5, 0, 0, 0, 0xff];
+    assert_eq!(read_stamp(&little), Some(2_000_000_005));
+    let big = [0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0, 0, 0, 5];
+    assert_eq!(read_stamp(&big), Some(-1_000_000_000 + 5));
+    assert_eq!(read_stamp(&little[..11]), None);
+    assert_eq!(read_stamp(&[]), None);
+
+    // compressed by zstd, and nanoseconds of 1 second
+    let compressed = [0x28, 0xb5, 0x2f, 0xfd, 2, 0, 0, 0, 5, 0, 0, 0];
+    assert_eq!(read_stamp(&compressed), None);
+    let mut invalid = little;
+    invalid[8..12].copy_from_slice(&1_000_000_000u32.to_le_bytes());
+    assert_eq!(read_stamp(&invalid), None);
+}
+
+#[test]
+fn test_is_stamped() {
+    const HEADER: &str = "\n================================================================================\n\
+        MSG: std_msgs/Header\nbuiltin_interfaces/Time stamp\nstring frame_id\n";
+    for (text, is_stamped) in [
+        (
+            format!("uint8 A=1\nstd_msgs/Header header\nuint8 x{HEADER}"),
+            true,
+        ),
+        ("builtin_interfaces/Time stamp\nuint8 x".to_string(), true),
+        ("builtin_interfaces/Time start\nuint8 x".to_string(), false),
+        (format!("uint8 x\nstd_msgs/Header header{HEADER}"), false),
+        (format!("std_msgs/Header[] headers{HEADER}"), false),
+        ("uint8 x".to_string(), false),
+    ] {
+        let schemas = SchemaSet::from_definition(&MessageDefinition {
+            type_name: "foo_msgs/msg/Foo".to_string(),
+            encoding: DefinitionEncoding::Ros2Msg,
+            text: text.clone(),
+        });
+        assert_eq!(schemas.unwrap().is_stamped(), is_stamped, "{text}");
     }
 }

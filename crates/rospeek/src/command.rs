@@ -127,6 +127,20 @@ pub(crate) enum Command {
         )]
         max_gap: Option<f64>,
 
+        #[arg(
+            long,
+            help = "Show the delay from the stamp of messages to the time they were recorded"
+        )]
+        delay: bool,
+
+        #[arg(
+            long,
+            value_name = "SEC",
+            value_parser = parse_positive,
+            help = "Report delays longer than this in either direction. Implies --delay"
+        )]
+        max_delay: Option<f64>,
+
         #[arg(long, value_enum, default_value = "name", help = "Order of topics")]
         sort: SortOrder,
     },

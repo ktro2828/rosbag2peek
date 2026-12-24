@@ -165,6 +165,24 @@ Gaps and early stops are checked for periodic topics, and for topics with `--exp
 
 `Size` is the total of messages before `.mcap` files are compressed, `Share` is its ratio to all topics in the bag, and `Bandwidth` is the average over the bag. Run with `--sort size` to find what takes up the bag. If the bag was recorded with `--compression-mode message`, they are based on the compressed size of messages.
 
+Add `--delay` to see the delay from the stamp of messages to the time they were recorded, which reveals latency and wrong clocks:
+
+```console
+$ rospeek check robot_demo -t /camera/image -t /imu/data --max-delay 0.2
+...
+Topic          Min delay [ms]     Median [ms]        Max [ms]  Backward    Not set  Unreadable
+/camera/image           41.45           74.68          501.40         1          0           0
+/imu/data                0.50            1.81            3.00         0          0           0
+
+/camera/image: too long delay in 1 message, up to 0.501 s
+1 problem found
+```
+
+- `Backward` is the number of messages whose stamps are earlier than the previous one, and `Not set` is the one of messages whose stamps are zero
+- `Unreadable` is the number of messages whose stamps are unknown, because the bag does not have their definition, such as `.db3` files recorded by ROS 2 Humble or older, or messages are broken or compressed
+- `--max-delay <SEC>` reports longer delays as problems, in either direction. For topics specified in the options, stamps that are not set are also problems. Unreadable stamps are problems for any topics
+- Only messages that start with `std_msgs/msg/Header` or a field named `stamp` are supported. Other topics are listed as `Not checked`, and are not problems
+
 Specify the topics you need with `-t` in CI, because others can be silent by design. The time is when messages were recorded, not when they were published.
 
 The exit code is 0 without problems, 1 with problems, and 2 if the check fails, so that it can be used in CI.

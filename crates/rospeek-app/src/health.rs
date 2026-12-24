@@ -5,9 +5,9 @@ use std::{
     fmt,
 };
 
-use rospeek_core::MessageInfo;
+use rospeek_core::{MessageInfo, Stamp};
 
-use crate::format::format_time;
+use crate::format::{format_count, format_time};
 
 /// Minimum number of messages to know the period of a topic.
 const MIN_PERIODIC_COUNT: usize = 10;
@@ -35,6 +35,8 @@ pub struct CheckOptions {
     pub expected_rates: Vec<ExpectedRate>,
     /// Allowed difference from the expected rate, such as 0.1 for 10%.
     pub rate_tolerance: f64,
+    /// Maximum delay in seconds in both directions, or `None` not to check it.
+    pub max_delay_sec: Option<f64>,
 }
 
 /// Statistics of the intervals between messages.
@@ -48,6 +50,29 @@ pub struct RateStats {
     pub period_sec: Option<f64>,
 }
 
+/// Statistics of the delay, which is from the stamp of a message to the time it was recorded.
+///
+/// Messages whose stamps are not set or unreadable are only counted, and ignored in the others.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DelayStats {
+    /// Number of messages whose stamps are not set.
+    pub unset_count: usize,
+    /// Number of messages whose stamps cannot be read. See [`Stamp::Unreadable`].
+    pub unreadable_count: usize,
+    /// Number of messages whose stamps are earlier than the one of the previous message.
+    pub backward_count: usize,
+    /// `None` if there are no stamps.
+    pub range: Option<DelayRange>,
+}
+
+/// Range of the delay in seconds, which is negative if the stamp is later than the recorded time.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DelayRange {
+    pub min_sec: f64,
+    pub median_sec: f64,
+    pub max_sec: f64,
+}
+
 #[derive(Debug, Clone)]
 pub struct TopicHealth {
     pub name: String,
@@ -56,6 +81,8 @@ pub struct TopicHealth {
     pub size: u64,
     /// `None` if messages are too few or have the same time.
     pub rate: Option<RateStats>,
+    /// `None` if messages do not have stamps, or stamps were not read from the bag.
+    pub delay: Option<DelayStats>,
     /// Maximum interval allowed in seconds, or `None` if gaps are not checked.
     pub max_gap_sec: Option<f64>,
     pub problems: Vec<Problem>,
@@ -69,6 +96,12 @@ pub enum Problem {
     Stopped { last_ns: u64, end_ns: u64 },
     /// The rate is `None` if it is unknown.
     UnexpectedRate { hz: Option<f64>, expected_hz: f64 },
+    /// Delays of some messages are too long, where `worst_sec` is the one farthest from 0.
+    Delay { count: usize, worst_sec: f64 },
+    /// The topic is specified in the options, but the delay of some messages is unknown.
+    UnsetStamp { count: usize },
+    /// The delay of some messages cannot be checked.
+    UnreadableStamp { count: usize },
     /// The topic is specified in the options, but has no messages.
     Empty,
     /// The topic is specified in the options, but is not in the bag. Readers do not always know
@@ -99,6 +132,20 @@ impl fmt::Display for Problem {
                 hz: None,
                 expected_hz,
             } => write!(f, "too few messages, expected {expected_hz} Hz"),
+            Self::Delay { count, worst_sec } => write!(
+                f,
+                "too long delay in {}, up to {worst_sec:.3} s",
+                format_messages(*count)
+            ),
+            Self::UnsetStamp { count } => {
+                write!(f, "stamp is not set in {}", format_messages(*count))
+            }
+            Self::UnreadableStamp { count } => write!(
+                f,
+                "delay of {} is unknown, because they are compressed or broken, or their \
+                 definition is not in the bag",
+                format_messages(*count)
+            ),
             Self::Empty => write!(f, "no messages"),
             Self::Missing => write!(f, "not in the bag, or no messages"),
         }
@@ -173,6 +220,7 @@ pub fn check(
                     count: 0,
                     size: 0,
                     rate: None,
+                    delay: None,
                     max_gap_sec: None,
                     problems: is_problem.then_some(problem).into_iter().collect(),
                 };
@@ -239,11 +287,38 @@ fn check_topic(
         }
     }
 
+    let mut delays = to_delays(messages);
+    if let Some(max_delay) = options.max_delay_sec {
+        let is_too_long = |delay: &&f64| delay.abs() > max_delay;
+        let count = delays.iter().filter(is_too_long).count();
+        let worst = delays.iter().max_by(|a, b| a.abs().total_cmp(&b.abs()));
+        if count > 0
+            && let Some(&worst_sec) = worst
+        {
+            problems.push(Problem::Delay { count, worst_sec });
+        }
+    }
+    let delay = to_delay_stats(messages, &mut delays);
+    if let Some(delay) = &delay
+        && options.max_delay_sec.is_some()
+    {
+        // some topics never set stamps by design
+        if is_specified && delay.unset_count > 0 {
+            let count = delay.unset_count;
+            problems.push(Problem::UnsetStamp { count });
+        }
+        if delay.unreadable_count > 0 {
+            let count = delay.unreadable_count;
+            problems.push(Problem::UnreadableStamp { count });
+        }
+    }
+
     TopicHealth {
         name,
         count: messages.len(),
         size: to_size(messages),
         rate,
+        delay,
         max_gap_sec,
         problems,
     }
@@ -286,8 +361,62 @@ fn to_rate(timestamps: &[u64]) -> Option<RateStats> {
     })
 }
 
+/// Returns the delay of messages in seconds, except for ones without valid stamps.
+fn to_delays(messages: &[MessageInfo]) -> Vec<f64> {
+    messages
+        .iter()
+        .filter_map(|message| match message.stamp {
+            Stamp::Ns(ns) if ns != 0 => {
+                Some((i128::from(message.log_time) - i128::from(ns)) as f64 / 1e9)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// Returns statistics of the delay, or `None` if messages do not have stamps.
+fn to_delay_stats(messages: &[MessageInfo], delays: &mut [f64]) -> Option<DelayStats> {
+    let count = |stamp| messages.iter().filter(|it| it.stamp == stamp).count();
+    if count(Stamp::None) == messages.len() {
+        return None;
+    }
+
+    // messages are not always stored in the order of time
+    let mut messages: Vec<_> = messages.iter().collect();
+    messages.sort_by_key(|message| message.log_time);
+    let stamps: Vec<_> = messages
+        .iter()
+        .filter_map(|message| match message.stamp {
+            Stamp::Ns(ns) if ns != 0 => Some(ns),
+            _ => None,
+        })
+        .collect();
+
+    delays.sort_unstable_by(f64::total_cmp);
+    Some(DelayStats {
+        unset_count: count(Stamp::Ns(0)),
+        unreadable_count: count(Stamp::Unreadable),
+        backward_count: stamps.windows(2).filter(|pair| pair[1] < pair[0]).count(),
+        range: delays
+            .first()
+            .zip(delays.last())
+            .map(|(&min, &max)| DelayRange {
+                min_sec: min,
+                median_sec: delays[delays.len() / 2],
+                max_sec: max,
+            }),
+    })
+}
+
 fn to_size<'a>(messages: impl IntoIterator<Item = &'a MessageInfo>) -> u64 {
     messages.into_iter().map(|message| message.size).sum()
+}
+
+fn format_messages(count: usize) -> String {
+    match count {
+        1 => "1 message".to_string(),
+        _ => format!("{} messages", format_count(count as u64)),
+    }
 }
 
 fn to_sec(start_ns: u64, end_ns: u64) -> f64 {
@@ -309,7 +438,11 @@ mod tests {
     fn to_messages(times: Vec<u64>) -> Vec<MessageInfo> {
         let times = times.into_iter();
         times
-            .map(|log_time| MessageInfo { log_time, size: 10 })
+            .map(|log_time| MessageInfo {
+                log_time,
+                size: 10,
+                stamp: Stamp::None,
+            })
             .collect()
     }
 
@@ -334,6 +467,7 @@ mod tests {
                 hz,
             }],
             rate_tolerance: 0.1,
+            ..Default::default()
         }
     }
 
@@ -492,6 +626,74 @@ mod tests {
         // topics that are not checked are also included
         assert_eq!(report.total_size, 100 + 360);
         assert_eq!(report.duration_sec, 4.0);
+    }
+
+    #[test]
+    fn test_delay() {
+        // pairs of the recorded time and the stamp in milliseconds
+        let to_messages = |stamps: &[(u64, i64)]| -> Vec<_> {
+            let messages = stamps.iter().map(|&(time, stamp)| MessageInfo {
+                log_time: time * MS,
+                size: 10,
+                stamp: Stamp::Ns(stamp * MS as i64),
+            });
+            messages.collect()
+        };
+        let check = |messages: &[MessageInfo], is_specified: bool, max_delay_sec| {
+            let topics = is_specified.then(|| "/a".to_string());
+            let options = CheckOptions {
+                topics: topics.into_iter().collect(),
+                max_delay_sec,
+                ..Default::default()
+            };
+            let messages = HashMap::from([("/a".to_string(), messages.to_vec())]);
+            check(Vec::new(), messages, &options).topics.remove(0)
+        };
+
+        // the 3rd one is not set, the 4th one is of the future, and the last one goes back
+        let stamps = [
+            (1000, 900),
+            (1100, 1080),
+            (1200, 0),
+            (1300, 1800),
+            (1400, 1100),
+        ];
+        let stamps = to_messages(&stamps);
+        let topic = check(&stamps, true, None);
+        let delay = topic.delay.unwrap();
+        assert_eq!((delay.unset_count, delay.backward_count), (1, 1));
+        let range = DelayRange {
+            min_sec: -0.5,
+            median_sec: 0.1,
+            max_sec: 0.3,
+        };
+        assert_eq!(delay.range, Some(range));
+        assert_eq!(topic.problems, []);
+
+        let too_long = Problem::Delay {
+            count: 2,
+            worst_sec: -0.5,
+        };
+        let topic = check(&stamps, false, Some(0.2));
+        assert_eq!(topic.problems, std::slice::from_ref(&too_long));
+        let unset = Problem::UnsetStamp { count: 1 };
+        let topic = check(&stamps, true, Some(0.2));
+        assert_eq!(topic.problems, [too_long, unset]);
+
+        let topic = check(&to_messages(&[(1000, 0)]), false, Some(0.2));
+        assert_eq!(topic.delay.unwrap().range, None);
+        assert_eq!(topic.problems, []);
+
+        // it is a problem even if the topic is not specified
+        let unreadable = MessageInfo {
+            stamp: Stamp::Unreadable,
+            ..stamps[0]
+        };
+        let topic = check(&[stamps[0], unreadable], false, Some(0.2));
+        assert_eq!(topic.problems, [Problem::UnreadableStamp { count: 1 }]);
+        let topic = check(&[stamps[0], unreadable], true, None);
+        assert_eq!(topic.delay.unwrap().unreadable_count, 1);
+        assert_eq!(topic.problems, []);
     }
 
     #[test]
