@@ -176,6 +176,10 @@ rospeek gui <BAG>
 > - Empty message types such as `std_msgs/msg/Empty`, whose definitions are recorded as empty
 > - Messages including `wstring`
 
+## 🤝 Contributing
+
+Bug reports, ideas and pull requests are welcome. See [CONTRIBUTING.md](./CONTRIBUTING.md) to get started.
+
 ## 📄 License
 
 [Apache License 2.0](./LICENSE)
