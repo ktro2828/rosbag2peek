@@ -12,6 +12,11 @@
 
 [✨ Features](#-features) • [📊 Benchmark](#-benchmark) • [📦 Installation](#-installation) • [🚀 Usage](#-usage) • [🚧 Limitations](#-limitations)
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/gui-dark.png">
+  <img src="./docs/assets/gui-light.png" alt="GUI of rospeek, which shows a message of /odom, a plot of its position, and the timeline of all topics" width="820"/>
+</picture>
+
 </div>
 
 ## ✨ Features
@@ -73,13 +78,13 @@ cargo install --path crates/rospeek
 
 ## 🚀 Usage
 
-| Command                              | Description                                    |
-| ------------------------------------ | ---------------------------------------------- |
+| Command                               | Description                                    |
+| ------------------------------------- | ---------------------------------------------- |
 | [`rospeek info`](#-bag-overview)      | Show the overview of a bag and list topics     |
 | [`rospeek show`](#-message-list)      | List the timestamp and size of messages        |
 | [`rospeek dump`](#-decode-and-export) | Decode messages and dump them into JSON or CSV |
-| [`rospeek tui`](#-tui)                | Browse a bag in the terminal              |
-| [`rospeek gui`](#-gui)                | Browse a bag in the GUI application       |
+| [`rospeek tui`](#-tui)                | Browse a bag in the terminal                   |
+| [`rospeek gui`](#-gui)                | Browse a bag in the GUI application            |
 
 💡 Run `rospeek <COMMAND> -h` to see all options.
 
@@ -135,6 +140,10 @@ rospeek dump <BAG> -t /foo/bar --offset 200 --limit 100
 The output file is saved in the current directory, and named after the topic with its namespaces separated by dots.
 
 ### 📟 TUI
+
+<div align="center">
+  <img src="./docs/assets/tui.png" alt="TUI of rospeek, which shows a message of /odom, a plot of its position, and the timeline of all topics" width="820"/>
+</div>
 
 ```bash
 # Browse topics and messages in the terminal, which also works over SSH
