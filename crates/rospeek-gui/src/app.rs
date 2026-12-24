@@ -105,7 +105,7 @@ impl<B: Backend + 'static> App<B> {
         }
     }
 
-    /// Opens a bag file in the background. The current one is closed.
+    /// Opens a bag file or directory in the background. The current one is closed.
     pub fn open(&mut self, ctx: &Context, path: PathBuf) {
         if self.exporting > 0 {
             self.closed_workers.extend(self.worker.take());
@@ -130,6 +130,12 @@ impl<B: Backend + 'static> App<B> {
             .add_filter("ROS 2 bag", &["db3", "mcap"])
             .pick_file()
         {
+            self.open(ctx, path);
+        }
+    }
+
+    fn open_directory_dialog(&mut self, ctx: &Context) {
+        if let Some(path) = FileDialog::new().pick_folder() {
             self.open(ctx, path);
         }
     }
@@ -426,6 +432,13 @@ impl<B: Backend + 'static> App<B> {
             {
                 self.open_dialog(ui.ctx());
             }
+            if ui
+                .button("🗁 Open directory")
+                .on_hover_text("Open a directory made by `ros2 bag record`")
+                .clicked()
+            {
+                self.open_directory_dialog(ui.ctx());
+            }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 egui::widgets::global_theme_preference_switch(ui);
                 if self.exporting > 0 {
@@ -476,7 +489,7 @@ impl<B: Backend + 'static> App<B> {
                 ui.label(format!("Opening {}", path.display()));
                 return;
             }
-            ui.heading("Drop a bag file here");
+            ui.heading("Drop a bag file or directory here");
             ui.weak(".mcap and .db3 are supported");
             ui.add_space(12.0);
             if ui.add(theme::primary_button("Open bag")).clicked() {

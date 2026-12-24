@@ -8,6 +8,8 @@ use rospeek_core::{
 use rospeek_db3::Db3Reader;
 use rospeek_mcap::McapReader;
 
+use crate::directory::DirectoryReader;
+
 pub trait Backend: Send + Sync {
     fn open<P: AsRef<Path>>(path: P) -> RosPeekResult<Self>
     where
@@ -92,13 +94,24 @@ impl Backend for ReaderBackend {
     }
 }
 
+/// Opens a bag file, or a directory made by `ros2 bag record`.
 pub fn create_reader<P: AsRef<Path>>(bag: P) -> RosPeekResult<Box<dyn BagReader>> {
     // report a missing file as it is, regardless of the format
-    fs::metadata(&bag)?;
+    if fs::metadata(&bag)?.is_dir() {
+        Ok(Box::new(DirectoryReader::open(bag)?))
+    } else {
+        open_file(bag.as_ref())
+    }
+}
 
-    let reader: Box<dyn BagReader> = match bag.as_ref().extension().and_then(|ext| ext.to_str()) {
+/// Opens a bag file by its extension.
+pub(crate) fn open_file(bag: &Path) -> RosPeekResult<Box<dyn BagReader>> {
+    let reader: Box<dyn BagReader> = match bag.extension().and_then(|ext| ext.to_str()) {
         Some("db3") => Box::new(Db3Reader::open(bag)?),
         Some("mcap") => Box::new(McapReader::open(bag)?),
+        Some("zstd") => bail!(
+            "Compressed files are not supported, decompress it with `zstd -d <FILE> -o <OUTPUT>`"
+        ),
         _ => bail!("Unsupported bag format, expected .mcap or .db3"),
     };
 

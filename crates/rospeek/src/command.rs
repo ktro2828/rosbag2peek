@@ -13,15 +13,21 @@ pub(crate) enum DumpFormat {
 
 #[derive(Subcommand)]
 pub(crate) enum Command {
-    /// Show bag file information and list all topics in the bag file
+    /// Show bag information and list all topics in the bag
     Info {
-        #[arg(value_name = "BAGFILE", help = "Path to the [.db3, .mcap] bag file")]
+        #[arg(
+            value_name = "BAG",
+            help = "Path to the bag directory or [.db3, .mcap] file"
+        )]
         bag: PathBuf,
     },
 
     /// Show the first N messages of a topic
     Show {
-        #[arg(value_name = "BAGFILE", help = "Path to the [.db3, .mcap] bag file")]
+        #[arg(
+            value_name = "BAG",
+            help = "Path to the bag directory or [.db3, .mcap] file"
+        )]
         bag: PathBuf,
 
         #[arg(short, long, help = "Topic name to read messages (e.g. /tf)")]
@@ -36,7 +42,10 @@ pub(crate) enum Command {
 
     /// Decode CDR-encoded messages and dump them in the specified format
     Dump {
-        #[arg(value_name = "BAGFILE", help = "Path to the [.db3, .mcap] bag file")]
+        #[arg(
+            value_name = "BAG",
+            help = "Path to the bag directory or [.db3, .mcap] file"
+        )]
         bag: PathBuf,
 
         #[arg(short, long, help = "Topic name to decode (e.g. /tf)")]
@@ -64,18 +73,21 @@ pub(crate) enum Command {
         offset: Option<usize>,
     },
 
-    /// Browse a bag file in the terminal
+    /// Browse a bag in the terminal
     Tui {
-        #[arg(value_name = "BAGFILE", help = "Path to the [.db3, .mcap] bag file")]
+        #[arg(
+            value_name = "BAG",
+            help = "Path to the bag directory or [.db3, .mcap] file"
+        )]
         bag: PathBuf,
     },
 
-    /// Browse a bag file in the GUI application
+    /// Browse a bag in the GUI application
     #[cfg(feature = "gui")]
     Gui {
         #[arg(
-            value_name = "BAGFILE",
-            help = "Path to the [.db3, .mcap] bag file to open"
+            value_name = "BAG",
+            help = "Path to the bag directory or [.db3, .mcap] file to open"
         )]
         bag: Option<PathBuf>,
     },

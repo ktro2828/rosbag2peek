@@ -13,10 +13,12 @@ cargo install rospeek
 cargo install rospeek --no-default-features
 ```
 
+`<BAG>` is a `.mcap` or `.db3` file, or the directory made by `ros2 bag record`.
+
 ### Show File Information and List Topics
 
 ```shell
-rospeek info <BAG_FILE>
+rospeek info <BAG>
 ```
 
 ```txt
@@ -33,7 +35,7 @@ Topic Information:
 ### Show a Specific Topic
 
 ```shell
-rospeek show <BAG_FILE> --topic <TOPIC_NAME> --count <NUM_COUNT>
+rospeek show <BAG> --topic <TOPIC_NAME> --count <NUM_COUNT>
 ```
 
 ```txt
@@ -43,7 +45,7 @@ rospeek show <BAG_FILE> --topic <TOPIC_NAME> --count <NUM_COUNT>
 ### Decode Messages and Dump into JSON/CSV
 
 ```shell
-rospeek dump <BAG_FILE> --topic <TOPIC_NAME> --format <json|csv>
+rospeek dump <BAG> --topic <TOPIC_NAME> --format <json|csv>
 ```
 
 The results are saved in the current directory, such as `test_topic.json` for `/test_topic`:
@@ -59,11 +61,11 @@ The results are saved in the current directory, such as `test_topic.json` for `/
 ### Spawn GUI
 
 ```shell
-rospeek gui [BAG_FILE]
+rospeek gui [BAG]
 ```
 
 ### Browse in the terminal
 
 ```shell
-rospeek tui <BAG_FILE>
+rospeek tui <BAG>
 ```
