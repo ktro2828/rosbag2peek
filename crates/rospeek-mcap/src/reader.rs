@@ -1,5 +1,6 @@
 use std::{
     collections::{BTreeMap, HashMap},
+    convert::Infallible,
     fs::File,
     path::Path,
     sync::Arc,
@@ -9,7 +10,7 @@ use mcap::{Channel, Message, MessageStream, Summary};
 use memmap2::Mmap;
 use rospeek_core::{
     BagReader, BagStats, DefinitionEncoding, MessageDefinition, MessageInfo, RawMessage,
-    RosPeekResult, StorageType, Topic, ns_to_iso, size_gb, to_duration_sec,
+    RosPeekResult, StampReader, StorageType, Topic, ns_to_iso, size_gb, to_duration_sec,
 };
 
 pub struct McapReader {
@@ -96,10 +97,23 @@ impl BagReader for McapReader {
         self.map_messages(|message| message.publish_time)
     }
 
-    fn read_message_infos(&self) -> RosPeekResult<HashMap<String, Vec<MessageInfo>>> {
-        self.map_messages(|message| MessageInfo {
-            log_time: message.log_time,
-            size: message.data.len() as u64,
+    fn read_message_infos(
+        &self,
+        with_stamps: bool,
+    ) -> RosPeekResult<HashMap<String, Vec<MessageInfo>>> {
+        let stamps = match with_stamps {
+            true => StampReader::new(self)?,
+            false => StampReader::default(),
+        };
+        self.map_messages(|message| {
+            let Ok(stamp) = stamps.read(&message.channel.topic, || {
+                Ok::<_, Infallible>(&message.data)
+            });
+            MessageInfo {
+                log_time: message.log_time,
+                size: message.data.len() as u64,
+                stamp,
+            }
         })
     }
 

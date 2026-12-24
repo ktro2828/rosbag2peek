@@ -160,21 +160,26 @@ fn run(command: Command) -> RosPeekResult<ExitCode> {
             expect_rate,
             rate_tolerance,
             max_gap,
+            delay,
+            max_delay,
             sort,
         } => {
             let options = CheckOptions {
                 topics: topic,
                 max_gap_sec: max_gap,
+                max_delay_sec: max_delay,
                 expected_rates: expect_rate,
                 rate_tolerance: rate_tolerance / 100.0,
             };
+            let with_delay = delay || max_delay.is_some();
             let reader = open_bag(&bag)?;
             let topics = reader.topics()?.into_iter().map(|topic| topic.name);
-            let mut report = health::check(topics, reader.read_message_infos()?, &options);
+            let mut report =
+                health::check(topics, reader.read_message_infos(with_delay)?, &options);
             if matches!(sort, SortOrder::Size) {
                 report.topics.sort_by_key(|topic| Reverse(topic.size));
             }
-            print(|out| write_report(out, &report))?;
+            print(|out| write_report(out, &report, with_delay))?;
             if report.has_problems() {
                 return Ok(ExitCode::FAILURE);
             }

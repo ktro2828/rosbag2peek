@@ -5,7 +5,9 @@ use std::{
     path::Path,
 };
 
-use crate::{MessageDefinition, MessageInfo, RawMessage, RosPeekResult, Topic};
+use crate::{
+    MessageDefinition, MessageInfo, RawMessage, RosPeekResult, SchemaSet, Stamp, Topic, read_stamp,
+};
 
 pub trait BagReader: Send {
     /// Opens a bag file at the given path.
@@ -65,23 +67,37 @@ pub trait BagReader: Send {
             .collect()
     }
 
-    /// Reads the recorded time and the size of all messages without keeping their data.
+    /// Reads the recorded time, the size and the stamp of all messages without keeping their data.
     ///
     /// The default implementation uses [`RawMessage::timestamp`] as the recorded time, so that
     /// readers must override it if the timestamp is of another clock.
     ///
+    /// # Arguments
+    /// * `with_stamps` - Whether to read stamps, which are [`Stamp::None`] otherwise.
+    ///
     /// # Returns
     /// A result containing information of messages by the topic name or an error.
-    fn read_message_infos(&self) -> RosPeekResult<HashMap<String, Vec<MessageInfo>>> {
+    fn read_message_infos(
+        &self,
+        with_stamps: bool,
+    ) -> RosPeekResult<HashMap<String, Vec<MessageInfo>>> {
+        let stamps = match with_stamps {
+            true => StampReader::new(self)?,
+            false => StampReader::default(),
+        };
         self.topics()?
             .into_iter()
             .map(|topic| {
                 let messages = self.read_messages(&topic.name)?;
-                let infos = messages.iter().map(|message| MessageInfo {
-                    log_time: message.timestamp,
-                    size: message.data.len() as u64,
+                let infos = messages.iter().map(|message| {
+                    Ok(MessageInfo {
+                        log_time: message.timestamp,
+                        size: message.data.len() as u64,
+                        stamp: stamps.read(&topic.name, || RosPeekResult::Ok(&message.data))?,
+                    })
                 });
-                Ok((topic.name, infos.collect()))
+                let infos = infos.collect::<RosPeekResult<_>>()?;
+                Ok((topic.name, infos))
             })
             .collect()
     }
@@ -219,6 +235,62 @@ pub enum StorageType {
 impl Display for StorageType {
     fn fmt(&self, f: &mut Formatter) -> std::fmt::Result {
         write!(f, "{self:?}")
+    }
+}
+
+/// Reads stamps of messages from the beginning of their data. See [`SchemaSet::is_stamped`].
+#[derive(Debug, Default)]
+pub struct StampReader {
+    /// Whether the definition is available, by the name of topics that have or can have stamps.
+    topics: HashMap<String, bool>,
+}
+
+impl StampReader {
+    /// Size of the data at the beginning of a message which is enough to read the stamp.
+    pub const HEAD_SIZE: usize = 12;
+
+    /// Creates a reader for topics in the bag.
+    pub fn new<R: BagReader + ?Sized>(reader: &R) -> RosPeekResult<Self> {
+        // whether the type is stamped, or `None` if it is unknown
+        let mut types = HashMap::<String, Option<bool>>::new();
+        let mut topics = HashMap::new();
+        for topic in reader.topics()? {
+            let is_stamped = match types.get(&topic.type_name) {
+                Some(&is_stamped) => is_stamped,
+                None => {
+                    let definition = reader.message_definition(&topic.type_name)?;
+                    let schemas = definition.and_then(|it| SchemaSet::from_definition(&it).ok());
+                    let is_stamped = schemas.map(|schemas| schemas.is_stamped());
+                    types.insert(topic.type_name, is_stamped);
+                    is_stamped
+                }
+            };
+            if is_stamped != Some(false) {
+                topics.insert(topic.name, is_stamped.is_some());
+            }
+        }
+        Ok(Self { topics })
+    }
+
+    /// Reads the stamp of a message.
+    ///
+    /// # Arguments
+    /// * `topic_name` - Name of the topic.
+    /// * `read_head` - Returns the data, or at least the first [`Self::HEAD_SIZE`] bytes of it. It
+    ///   is called only if the data is necessary.
+    pub fn read<T: AsRef<[u8]>, E>(
+        &self,
+        topic_name: &str,
+        read_head: impl FnOnce() -> Result<T, E>,
+    ) -> Result<Stamp, E> {
+        Ok(match self.topics.get(topic_name) {
+            None => Stamp::None,
+            Some(false) => Stamp::Unreadable,
+            Some(true) => match read_stamp(read_head()?.as_ref()) {
+                Some(ns) => Stamp::Ns(ns),
+                None => Stamp::Unreadable,
+            },
+        })
     }
 }
 

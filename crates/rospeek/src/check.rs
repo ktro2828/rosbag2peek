@@ -2,7 +2,7 @@ use std::io::{self, Write};
 
 use rospeek_app::{
     format::{format_bytes, format_count},
-    health::{ExpectedRate, Report},
+    health::{ExpectedRate, Report, TopicHealth},
 };
 
 /// Parses `<TOPIC>=<HZ>`.
@@ -22,7 +22,11 @@ pub(crate) fn parse_positive(text: &str) -> Result<f64, String> {
 }
 
 /// Writes a table of topics, and problems found in them.
-pub(crate) fn write_report(out: &mut dyn Write, report: &Report) -> io::Result<()> {
+pub(crate) fn write_report(
+    out: &mut dyn Write,
+    report: &Report,
+    with_delay: bool,
+) -> io::Result<()> {
     let topics = &report.topics;
     let width = topics
         .iter()
@@ -74,6 +78,10 @@ pub(crate) fn write_report(out: &mut dyn Write, report: &Report) -> io::Result<(
     }
 
     writeln!(out)?;
+    if with_delay {
+        write_delays(out, topics, width)?;
+        writeln!(out)?;
+    }
     let mut count = 0;
     if report.is_empty {
         writeln!(out, "The bag has no messages")?;
@@ -89,5 +97,42 @@ pub(crate) fn write_report(out: &mut dyn Write, report: &Report) -> io::Result<(
         0 => writeln!(out, "No problems found"),
         1 => writeln!(out, "1 problem found"),
         count => writeln!(out, "{count} problems found"),
+    }
+}
+
+fn write_delays(out: &mut dyn Write, topics: &[TopicHealth], width: usize) -> io::Result<()> {
+    writeln!(
+        out,
+        "{:width$}  {:>14}  {:>14}  {:>14}  {:>8}  {:>9}  {:>10}",
+        "Topic", "Min delay [ms]", "Median [ms]", "Max [ms]", "Backward", "Not set", "Unreadable"
+    )?;
+    for topic in topics {
+        let Some(delay) = &topic.delay else {
+            continue;
+        };
+        let [min, median, max] = match &delay.range {
+            Some(range) => [range.min_sec, range.median_sec, range.max_sec]
+                .map(|sec| format!("{:.2}", sec * 1e3)),
+            None => ["-"; 3].map(String::from),
+        };
+        writeln!(
+            out,
+            "{:width$}  {min:>14}  {median:>14}  {max:>14}  {:>8}  {:>9}  {:>10}",
+            topic.name,
+            format_count(delay.backward_count as u64),
+            format_count(delay.unset_count as u64),
+            format_count(delay.unreadable_count as u64),
+        )?;
+    }
+    // empty topics are already shown in the other table
+    let unchecked: Vec<_> = topics
+        .iter()
+        .filter(|topic| topic.delay.is_none() && topic.count > 0)
+        .map(|topic| topic.name.as_str())
+        .collect();
+    match unchecked.len() {
+        0 => Ok(()),
+        1..=5 => writeln!(out, "Not checked, no stamps: {}", unchecked.join(", ")),
+        count => writeln!(out, "Not checked, no stamps: {count} topics"),
     }
 }

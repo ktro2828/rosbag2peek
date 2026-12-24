@@ -284,3 +284,83 @@ fn test_check_bag_without_duration() {
         ]
     );
 }
+
+#[test]
+fn test_check_delay() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut writer = mcap::Writer::new(File::create(dir.path().join("a.mcap")).unwrap()).unwrap();
+    let definition = b"builtin_interfaces/Time stamp";
+    let schema = writer
+        .add_schema("foo_msgs/msg/Foo", "ros2msg", definition)
+        .unwrap();
+    let schema_b = writer
+        .add_schema("foo_msgs/msg/Bar", "ros2msg", b"int32 x")
+        .unwrap();
+    for (topic, schema) in [("/a", schema), ("/b", schema_b)] {
+        let channel_id = writer
+            .add_channel(schema, topic, "cdr", &BTreeMap::new())
+            .unwrap();
+        // recorded at 1 s, and stamped at 0.75 s
+        let header = MessageHeader {
+            channel_id,
+            sequence: 0,
+            log_time: 1_000_000_000,
+            publish_time: 1_000_000_000,
+        };
+        let mut data = vec![0, 1, 0, 0, 0, 0, 0, 0];
+        data.extend(750_000_000u32.to_le_bytes());
+        writer.write_to_known_channel(&header, &data).unwrap();
+    }
+    writer.finish().unwrap();
+
+    let expected = "
+Topic  Min delay [ms]     Median [ms]        Max [ms]  Backward    Not set  Unreadable
+/a             250.00          250.00          250.00         0          0           0
+Not checked, no stamps: /b
+
+";
+    for (args, code, result) in [
+        (&["--delay"][..], 0, "No problems found\n"),
+        (&["--max-delay", "0.3"], 0, "No problems found\n"),
+        (
+            &["--max-delay", "0.2"],
+            1,
+            "/a: too long delay in 1 message, up to 0.250 s\n1 problem found\n",
+        ),
+    ] {
+        let output = run(&[&["check", "a.mcap"], args].concat(), dir.path());
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(stdout.ends_with(&format!("{expected}{result}")), "{stdout}");
+        assert_eq!(output.status.code(), Some(code));
+    }
+}
+
+#[test]
+fn test_check_unreadable_delay() {
+    // the definition is not embedded, so that it is unknown whether messages have stamps
+    let dir = tempfile::tempdir().unwrap();
+    let mut writer = mcap::Writer::new(File::create(dir.path().join("a.mcap")).unwrap()).unwrap();
+    let channel_id = writer
+        .add_channel(0, "/a", "cdr", &BTreeMap::new())
+        .unwrap();
+    let header = MessageHeader {
+        channel_id,
+        sequence: 0,
+        log_time: 1,
+        publish_time: 1,
+    };
+    writer.write_to_known_channel(&header, &[0; 12]).unwrap();
+    writer.finish().unwrap();
+
+    let args = ["check", "a.mcap", "--topic", "/a", "--max-delay", "0.2"];
+    let output = run(&args, dir.path());
+    assert_eq!(output.status.code(), Some(1));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("/a: delay of 1 message is unknown"),
+        "{stdout}"
+    );
+    // it does not matter unless the delay is checked
+    let output = run(&args[..4], dir.path());
+    assert_eq!(output.status.code(), Some(0));
+}

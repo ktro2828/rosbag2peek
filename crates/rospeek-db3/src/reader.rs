@@ -1,14 +1,15 @@
-use std::{collections::HashMap, path::Path};
+use std::{cell::RefCell, collections::HashMap, path::Path};
 
 use anyhow::anyhow;
 use rospeek_core::{
     BagReader, DefinitionEncoding, MessageDefinition, MessageInfo, RawMessage, RosPeekResult,
-    Topic, ns_to_iso,
+    StampReader, Topic, ns_to_iso,
     reader::{BagStats, StorageType},
     size_gb, to_duration_sec,
 };
 use rusqlite::{
-    Connection, OpenFlags, OptionalExtension, Row, params_from_iter, types::Value as SqlValue,
+    Connection, MAIN_DB, OpenFlags, OptionalExtension, Row, blob::Blob, params_from_iter,
+    types::Value as SqlValue,
 };
 
 pub struct Db3Reader {
@@ -145,12 +146,41 @@ impl BagReader for Db3Reader {
         self.map_messages("m.timestamp", |row| row.get(1))
     }
 
-    fn read_message_infos(&self) -> RosPeekResult<HashMap<String, Vec<MessageInfo>>> {
+    fn read_message_infos(
+        &self,
+        with_stamps: bool,
+    ) -> RosPeekResult<HashMap<String, Vec<MessageInfo>>> {
+        let stamps = match with_stamps {
+            true => StampReader::new(self)?,
+            false => StampReader::default(),
+        };
+        // functions such as SUBSTR read the whole data, which is slow for large messages
+        let blob = RefCell::new(None);
+        let read_head = |row_id: i64| {
+            let mut blob = blob.borrow_mut();
+            let blob = match blob.as_mut() {
+                Some(blob) => {
+                    Blob::reopen(blob, row_id)?;
+                    blob
+                }
+                None => blob.insert(
+                    self.connection
+                        .blob_open(MAIN_DB, "messages", "data", row_id, true)?,
+                ),
+            };
+            let mut head = vec![0; StampReader::HEAD_SIZE];
+            let size = blob.read_at(&mut head, 0)?;
+            head.truncate(size);
+            Ok::<_, rusqlite::Error>(head)
+        };
+
         // SQLite returns the length without reading the data
-        self.map_messages("m.timestamp, LENGTH(m.data)", |row| {
+        self.map_messages("m.timestamp, LENGTH(m.data), m.rowid", |row| {
+            let topic = row.get_ref(0)?.as_str()?;
             Ok(MessageInfo {
                 log_time: row.get(1)?,
                 size: row.get(2)?,
+                stamp: stamps.read(topic, || read_head(row.get(3)?))?,
             })
         })
     }

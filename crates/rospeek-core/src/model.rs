@@ -31,6 +31,19 @@ pub struct MessageInfo {
     /// It is the compressed size if messages were compressed one by one before they were stored,
     /// but compression by the storage, such as chunks of MCAP, does not affect it.
     pub size: u64,
+    pub stamp: Stamp,
+}
+
+/// Stamp that a message has at the beginning of its data.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stamp {
+    /// The message type does not start with a stamp, or stamps were not requested.
+    None,
+    /// The stamp is unknown, because the definition of the message type is not available, or the
+    /// data is broken or compressed.
+    Unreadable,
+    /// Nanoseconds since the Unix epoch, which is 0 if the stamp is not set.
+    Ns(i64),
 }
 
 /// Encoding of a message definition embedded in a bag file.

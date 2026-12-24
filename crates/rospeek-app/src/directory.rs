@@ -106,8 +106,11 @@ impl BagReader for DirectoryReader {
         self.merge_files(|reader| reader.read_timestamps())
     }
 
-    fn read_message_infos(&self) -> RosPeekResult<HashMap<String, Vec<MessageInfo>>> {
-        self.merge_files(|reader| reader.read_message_infos())
+    fn read_message_infos(
+        &self,
+        with_stamps: bool,
+    ) -> RosPeekResult<HashMap<String, Vec<MessageInfo>>> {
+        self.merge_files(|reader| reader.read_message_infos(with_stamps))
     }
 
     fn read_messages_range(

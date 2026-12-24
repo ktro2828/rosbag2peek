@@ -34,6 +34,31 @@ fn skip_header(data: &[u8]) -> &[u8] {
     data.get(4..).unwrap_or_default()
 }
 
+/// Reads the stamp at the beginning of CDR-encoded data in nanoseconds, without decoding the rest.
+///
+/// # Arguments
+/// * `data` - CDR-encoded data of a message type for which [`SchemaSet::is_stamped`] is true. Only
+///   the first 12 bytes are used.
+///
+/// # Returns
+/// The stamp, or `None` if the data is too short or is not CDR, such as compressed messages.
+pub fn read_stamp(data: &[u8]) -> Option<i64> {
+    // the first 2 bytes are the encoding, which is big-endian or little-endian CDR
+    if !matches!(data, [0, 0 | 1, ..]) {
+        return None;
+    }
+    let sec = data.get(4..8)?.try_into().ok()?;
+    let nanosec = data.get(8..12)?.try_into().ok()?;
+    let (sec, nanosec) = match Endianness::from(data) {
+        Endianness::Little => (i32::from_le_bytes(sec), u32::from_le_bytes(nanosec)),
+        Endianness::Big => (i32::from_be_bytes(sec), u32::from_be_bytes(nanosec)),
+    };
+    if nanosec >= 1_000_000_000 {
+        return None;
+    }
+    Some(i64::from(sec) * 1_000_000_000 + i64::from(nanosec))
+}
+
 pub struct CdrDecoder<'a> {
     endianness: Endianness,
     cursor: Cursor<&'a [u8]>,

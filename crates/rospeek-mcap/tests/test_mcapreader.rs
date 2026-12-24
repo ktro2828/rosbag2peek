@@ -1,7 +1,7 @@
 use std::{collections::BTreeMap, fs::File, path::Path};
 
 use mcap::{WriteOptions, Writer, records::MessageHeader};
-use rospeek_core::{BagReader, DefinitionEncoding, MessageInfo};
+use rospeek_core::{BagReader, DefinitionEncoding, MessageInfo, Stamp};
 use rospeek_mcap::McapReader;
 
 /// Writes one message on `/topic` with the given schema.
@@ -174,6 +174,7 @@ fn test_read_times_and_sizes() {
     let info = MessageInfo {
         log_time: 10,
         size: 5,
+        stamp: Stamp::None,
     };
-    assert_eq!(reader.read_message_infos().unwrap()["/topic"], [info]);
+    assert_eq!(reader.read_message_infos(true).unwrap()["/topic"], [info]);
 }
