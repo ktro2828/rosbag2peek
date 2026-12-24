@@ -5,7 +5,7 @@ use std::{
     sync::Arc,
 };
 
-use mcap::{Channel, MessageStream, Summary};
+use mcap::{Channel, Message, MessageStream, Summary};
 use memmap2::Mmap;
 use rospeek_core::{
     BagReader, BagStats, DefinitionEncoding, MessageDefinition, RawMessage, RosPeekResult,
@@ -22,6 +22,24 @@ pub struct McapReader {
 impl McapReader {
     fn as_stream(&self) -> RosPeekResult<MessageStream<'_>> {
         Ok(MessageStream::new(&self.mmap)?)
+    }
+
+    /// Reads the time of all messages by the topic name.
+    fn read_times(
+        &self,
+        to_time: impl Fn(&Message) -> u64,
+    ) -> RosPeekResult<HashMap<String, Vec<u64>>> {
+        let mut times = HashMap::<String, Vec<u64>>::new();
+        for message in self.as_stream()? {
+            let message = message?;
+            let topic = &message.channel.topic;
+            if let Some(times) = times.get_mut(topic) {
+                times.push(to_time(&message));
+            } else {
+                times.insert(topic.clone(), vec![to_time(&message)]);
+            }
+        }
+        Ok(times)
     }
 }
 
@@ -75,17 +93,11 @@ impl BagReader for McapReader {
     }
 
     fn read_timestamps(&self) -> RosPeekResult<HashMap<String, Vec<u64>>> {
-        let mut timestamps = HashMap::<String, Vec<u64>>::new();
-        for message in self.as_stream()? {
-            let message = message?;
-            let topic = &message.channel.topic;
-            if let Some(times) = timestamps.get_mut(topic) {
-                times.push(message.publish_time);
-            } else {
-                timestamps.insert(topic.clone(), vec![message.publish_time]);
-            }
-        }
-        Ok(timestamps)
+        self.read_times(|message| message.publish_time)
+    }
+
+    fn read_log_times(&self) -> RosPeekResult<HashMap<String, Vec<u64>>> {
+        self.read_times(|message| message.log_time)
     }
 
     fn read_messages_range(

@@ -65,6 +65,17 @@ pub trait BagReader: Send {
             .collect()
     }
 
+    /// Reads the time when messages were recorded, which is different from the one of
+    /// [`BagReader::read_timestamps`] if the bag also has the time when they were published.
+    ///
+    /// All of them are of the same clock, while publishers can have their own clocks.
+    ///
+    /// # Returns
+    /// A result containing the time by the topic name or an error.
+    fn read_log_times(&self) -> RosPeekResult<HashMap<String, Vec<u64>>> {
+        self.read_timestamps()
+    }
+
     /// Reads messages from the bag file within optional bounds, with optional paging.
     ///
     /// # Arguments

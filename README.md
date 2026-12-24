@@ -83,6 +83,7 @@ cargo install --path crates/rospeek
 | [`rospeek info`](#-bag-overview)      | Show the overview of a bag and list topics     |
 | [`rospeek show`](#-message-list)      | List the timestamp and size of messages        |
 | [`rospeek dump`](#-decode-and-export) | Decode messages and dump them into JSON or CSV |
+| [`rospeek check`](#-health-check)     | Check the rate of topics and find gaps         |
 | [`rospeek tui`](#-tui)                | Browse a bag in the terminal                   |
 | [`rospeek gui`](#-gui)                | Browse a bag in the GUI application            |
 
@@ -138,6 +139,33 @@ rospeek dump <BAG> -t /foo/bar --offset 200 --limit 100
 ```
 
 The output file is saved in the current directory, and named after the topic with its namespaces separated by dots.
+
+### 🩺 Health check
+
+```console
+$ rospeek check robot_demo -t /imu/data -t /gps/fix --expect-rate /odom=50
+Topic          Count  Rate [Hz]  Jitter [ms]  Max gap [s]  Status
+/gps/fix         261       4.35       481.33        7.971  PROBLEM
+/imu/data      6,000     100.00         0.82        0.012  ok
+/odom          3,000      50.00         1.62        0.024  ok
+
+/gps/fix: no messages for 7.971 s from 2026-01-01 09:00:20.030
+1 problem found
+```
+
+The following are reported as problems:
+
+- **Gaps**: intervals longer than 5 times the usual period and 0.5 s, or than `--max-gap <SEC>`
+- **Early stops**: topics that become silent before the end of the bag
+- **Empty bags**: no messages at all
+- **Unexpected rates**: topics out of the range of `--expect-rate <TOPIC>=<HZ>`, whose tolerance is 10% by default
+- **Missing topics**: topics specified in the options but without messages
+
+Gaps and early stops are checked for periodic topics, and for topics with `--expect-rate`. `--max-gap` also applies to any topics specified with `-t`. Topics whose status is `not periodic` are not checked.
+
+Specify the topics you need with `-t` in CI, because others can be silent by design. The time is when messages were recorded, not when they were published.
+
+The exit code is 0 without problems, 1 with problems, and 2 if the check fails, so that it can be used in CI.
 
 ### 📟 TUI
 

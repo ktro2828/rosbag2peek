@@ -1,9 +1,13 @@
+mod check;
 mod command;
 mod topic;
 
 use anyhow::Context;
 use clap::Parser;
-use rospeek_app::backend::create_reader;
+use rospeek_app::{
+    backend::create_reader,
+    health::{self, CheckOptions},
+};
 use rospeek_core::{BagReader, ExportFormat, RosPeekResult, export_topic};
 use std::{
     collections::BTreeMap,
@@ -13,6 +17,7 @@ use std::{
 };
 
 use crate::{
+    check::write_report,
     command::{Command, DumpFormat},
     topic::ensure_topic,
 };
@@ -38,17 +43,23 @@ fn open_bag(bag: &Path) -> RosPeekResult<Box<dyn BagReader>> {
 }
 
 fn main() -> ExitCode {
-    match run(Cli::parse().command) {
-        Ok(()) => ExitCode::SUCCESS,
+    let command = Cli::parse().command;
+    // 1 means that the check found problems
+    let failure = match command {
+        Command::Check { .. } => ExitCode::from(2),
+        _ => ExitCode::FAILURE,
+    };
+    match run(command) {
+        Ok(code) => code,
         Err(e) => {
             // do not panic even if stderr is closed
             let _ = writeln!(io::stderr(), "error: {e:#}");
-            ExitCode::FAILURE
+            failure
         }
     }
 }
 
-fn run(command: Command) -> RosPeekResult<()> {
+fn run(command: Command) -> RosPeekResult<ExitCode> {
     match command {
         Command::Info { bag } => {
             let reader = open_bag(&bag)?;
@@ -142,10 +153,31 @@ fn run(command: Command) -> RosPeekResult<()> {
             )?;
             print(|out| writeln!(out, "✨Success to save {format:?} to: {filename}"))?;
         }
+        Command::Check {
+            bag,
+            topic,
+            expect_rate,
+            rate_tolerance,
+            max_gap,
+        } => {
+            let options = CheckOptions {
+                topics: topic,
+                max_gap_sec: max_gap,
+                expected_rates: expect_rate,
+                rate_tolerance: rate_tolerance / 100.0,
+            };
+            let reader = open_bag(&bag)?;
+            let topics = reader.topics()?.into_iter().map(|topic| topic.name);
+            let report = health::check(topics, reader.read_log_times()?, &options);
+            print(|out| write_report(out, &report))?;
+            if report.has_problems() {
+                return Ok(ExitCode::FAILURE);
+            }
+        }
         Command::Tui { bag } => rospeek_tui::run(bag)?,
         #[cfg(feature = "gui")]
         Command::Gui { bag } => rospeek_gui::spawn_app(bag)?,
     }
 
-    Ok(())
+    Ok(ExitCode::SUCCESS)
 }

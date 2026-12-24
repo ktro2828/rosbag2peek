@@ -31,6 +31,35 @@ fn write_bag(dir: &Path) -> String {
     path.to_str().unwrap().to_string()
 }
 
+/// Write a bag whose `/a` has messages every 100 ms, but not between 2 s and 5 s.
+fn write_bag_with_gap(dir: &Path) {
+    let path = dir.join("gap.mcap");
+    let mut writer = mcap::Writer::new(File::create(&path).unwrap()).unwrap();
+    let schema_id = writer
+        .add_schema("std_msgs/msg/UInt8", "ros2msg", b"uint8 data")
+        .unwrap();
+    for topic in ["/a", "/b"] {
+        let channel_id = writer
+            .add_channel(schema_id, topic, "cdr", &BTreeMap::new())
+            .unwrap();
+        for ms in (0..10_000).step_by(100) {
+            if topic == "/a" && (2_000..5_000).contains(&ms) {
+                continue;
+            }
+            let header = MessageHeader {
+                channel_id,
+                sequence: 0,
+                log_time: ms * 1_000_000,
+                publish_time: ms * 1_000_000,
+            };
+            writer
+                .write_to_known_channel(&header, b"\x00\x01\x00\x00\x00")
+                .unwrap();
+        }
+    }
+    writer.finish().unwrap();
+}
+
 /// Run the command with stdout whose reader is already closed, like `rospeek ... | head`.
 fn run_with_closed_stdout(args: &[&str], dir: &Path) -> Output {
     let (reader, writer) = std::io::pipe().unwrap();
@@ -130,4 +159,89 @@ fn test_unsupported_bag() {
         &run(&["info", "test.txt"], dir.path()),
         "error: failed to open test.txt: Unsupported bag format, expected .mcap or .db3\n",
     );
+}
+
+#[test]
+fn test_check() {
+    let dir = tempfile::tempdir().unwrap();
+    write_bag_with_gap(dir.path());
+
+    let output = run(&["check", "gap.mcap"], dir.path());
+    assert_eq!(output.status.code(), Some(1));
+    let expected = "\
+Topic      Count  Rate [Hz]  Jitter [ms]  Max gap [s]  Status
+/a            70       6.97       358.53        3.100  PROBLEM
+/b           100      10.00         0.00        0.100  ok
+
+/a: no messages for 3.100 s from 1970-01-01 00:00:01.900
+1 problem found
+";
+    assert_eq!(String::from_utf8_lossy(&output.stdout), expected);
+
+    for (args, code) in [
+        (&["--topic", "/b"][..], 0),
+        (&["--topic", "/c"], 1),
+        (&["--max-gap", "4"], 0),
+        (&["--topic", "/b", "--expect-rate", "/b=10"], 0),
+        (&["--topic", "/b", "--expect-rate", "/b=12"], 1),
+        (
+            &[
+                "--topic",
+                "/b",
+                "--expect-rate",
+                "/b=12",
+                "--rate-tolerance",
+                "20",
+            ],
+            0,
+        ),
+        (&["--expect-rate", "/b"], 2),
+        (&["--max-gap", "0"], 2),
+    ] {
+        let output = run(&[&["check", "gap.mcap"], args].concat(), dir.path());
+        assert_eq!(output.status.code(), Some(code), "{args:?}");
+    }
+
+    // it is distinguished from problems of the bag
+    let output = run(&["check", "missing.mcap"], dir.path());
+    assert_eq!(output.status.code(), Some(2));
+}
+
+#[test]
+fn test_check_empty_bag() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = File::create(dir.path().join("empty.mcap")).unwrap();
+    mcap::Writer::new(file).unwrap().finish().unwrap();
+    let output = run(&["check", "empty.mcap"], dir.path());
+    assert_eq!(output.status.code(), Some(1));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("The bag has no messages"), "{stdout}");
+}
+
+#[test]
+fn test_check_with_clock_ahead() {
+    // the clock of the publisher of `/b` is 2 seconds ahead
+    let dir = tempfile::tempdir().unwrap();
+    let mut writer = mcap::Writer::new(File::create(dir.path().join("a.mcap")).unwrap()).unwrap();
+    for (topic, ahead) in [("/a", 0), ("/b", 2_000)] {
+        let channel_id = writer
+            .add_channel(0, topic, "cdr", &BTreeMap::new())
+            .unwrap();
+        for ms in (0..10_000).step_by(100) {
+            let header = MessageHeader {
+                channel_id,
+                sequence: 0,
+                log_time: ms * 1_000_000,
+                publish_time: (ms + ahead) * 1_000_000,
+            };
+            writer.write_to_known_channel(&header, &[0; 5]).unwrap();
+        }
+    }
+    writer.finish().unwrap();
+    // a directory must also use the time of the recording
+    for bag in ["a.mcap", "."] {
+        let output = run(&["check", bag], dir.path());
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert_eq!(output.status.code(), Some(0), "{stdout}");
+    }
 }

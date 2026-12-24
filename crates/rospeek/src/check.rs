@@ -1,0 +1,82 @@
+use std::io::{self, Write};
+
+use rospeek_app::{
+    format::format_count,
+    health::{ExpectedRate, Report},
+};
+
+/// Parses `<TOPIC>=<HZ>`.
+pub(crate) fn parse_expected_rate(text: &str) -> Result<ExpectedRate, String> {
+    let (topic, hz) = text.split_once('=').ok_or("expected `<TOPIC>=<HZ>`")?;
+    Ok(ExpectedRate {
+        topic: topic.to_string(),
+        hz: parse_positive(hz)?,
+    })
+}
+
+pub(crate) fn parse_positive(text: &str) -> Result<f64, String> {
+    text.parse()
+        .ok()
+        .filter(|value: &f64| value.is_finite() && *value > 0.0)
+        .ok_or_else(|| format!("`{text}` is not a positive number"))
+}
+
+/// Writes a table of topics, and problems found in them.
+pub(crate) fn write_report(out: &mut dyn Write, report: &Report) -> io::Result<()> {
+    let topics = &report.topics;
+    let width = topics
+        .iter()
+        .map(|t| t.name.len())
+        .max()
+        .unwrap_or(0)
+        .max(5);
+    writeln!(
+        out,
+        "{:width$}  {:>9}  {:>9}  {:>11}  {:>11}  Status",
+        "Topic", "Count", "Rate [Hz]", "Jitter [ms]", "Max gap [s]"
+    )?;
+    for topic in topics {
+        let [rate, jitter, max_gap] = match &topic.rate {
+            Some(rate) => [
+                format!("{:.2}", rate.mean_hz),
+                format!("{:.2}", rate.jitter_sec * 1e3),
+                format!("{:.3}", rate.max_interval_sec),
+            ],
+            None => ["-"; 3].map(String::from),
+        };
+        let status = if !topic.problems.is_empty() {
+            "PROBLEM"
+        } else if topic.count == 0 {
+            "empty"
+        } else if topic.max_gap_sec.is_none() {
+            // gaps are not checked
+            "not periodic"
+        } else {
+            "ok"
+        };
+        writeln!(
+            out,
+            "{:width$}  {:>9}  {rate:>9}  {jitter:>11}  {max_gap:>11}  {status}",
+            topic.name,
+            format_count(topic.count as u64),
+        )?;
+    }
+
+    writeln!(out)?;
+    let mut count = 0;
+    if report.is_empty {
+        writeln!(out, "The bag has no messages")?;
+        count += 1;
+    }
+    for topic in topics {
+        for problem in &topic.problems {
+            writeln!(out, "{}: {problem}", topic.name)?;
+            count += 1;
+        }
+    }
+    match count {
+        0 => writeln!(out, "No problems found"),
+        1 => writeln!(out, "1 problem found"),
+        count => writeln!(out, "{count} problems found"),
+    }
+}

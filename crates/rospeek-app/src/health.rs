@@ -1,0 +1,479 @@
+//! Checks whether topics are recorded as expected, from the time of messages.
+
+use std::{
+    collections::{BTreeSet, HashMap},
+    fmt,
+};
+
+use crate::format::format_time;
+
+/// Minimum number of messages to know the period of a topic.
+const MIN_PERIODIC_COUNT: usize = 10;
+/// Minimum ratio of intervals close to the median in a periodic topic.
+const MIN_PERIODIC_RATIO: f64 = 0.8;
+/// An interval is a gap if it is longer than the period multiplied by this,
+const GAP_RATIO: f64 = 5.0;
+/// and also than this in seconds, because short delays are common in topics of high rates.
+const MIN_GAP_SEC: f64 = 0.5;
+
+/// Expected rate of a topic.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExpectedRate {
+    pub topic: String,
+    pub hz: f64,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct CheckOptions {
+    /// Topics to check in addition to the ones of `expected_rates`, or empty to check all topics.
+    pub topics: Vec<String>,
+    /// Maximum interval of messages in seconds, or `None` to decide it from the period of a topic.
+    /// It is applied to specified topics even if they are not periodic.
+    pub max_gap_sec: Option<f64>,
+    pub expected_rates: Vec<ExpectedRate>,
+    /// Allowed difference from the expected rate, such as 0.1 for 10%.
+    pub rate_tolerance: f64,
+}
+
+/// Statistics of the intervals between messages.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RateStats {
+    pub mean_hz: f64,
+    /// Standard deviation of the intervals in seconds.
+    pub jitter_sec: f64,
+    pub max_interval_sec: f64,
+    /// Median of the intervals in seconds if the topic is periodic.
+    pub period_sec: Option<f64>,
+}
+
+#[derive(Debug, Clone)]
+pub struct TopicHealth {
+    pub name: String,
+    pub count: usize,
+    /// `None` if messages are too few or have the same time.
+    pub rate: Option<RateStats>,
+    /// Maximum interval allowed in seconds, or `None` if gaps are not checked.
+    pub max_gap_sec: Option<f64>,
+    pub problems: Vec<Problem>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Problem {
+    /// No messages were recorded for a while.
+    Gap { start_ns: u64, end_ns: u64 },
+    /// No messages were recorded until the end of the bag.
+    Stopped { last_ns: u64, end_ns: u64 },
+    /// The rate is `None` if it is unknown.
+    UnexpectedRate { hz: Option<f64>, expected_hz: f64 },
+    /// The topic is specified in the options, but has no messages.
+    Empty,
+    /// The topic is specified in the options, but is not in the bag. Readers do not always know
+    /// topics without messages, so that it can also be such a topic.
+    Missing,
+}
+
+impl fmt::Display for Problem {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            Self::Gap { start_ns, end_ns } => write!(
+                f,
+                "no messages for {:.3} s from {}",
+                to_sec(*start_ns, *end_ns),
+                format_time(*start_ns)
+            ),
+            Self::Stopped { last_ns, end_ns } => write!(
+                f,
+                "stopped {:.3} s before the end, at {}",
+                to_sec(*last_ns, *end_ns),
+                format_time(*last_ns)
+            ),
+            Self::UnexpectedRate {
+                hz: Some(hz),
+                expected_hz,
+            } => write!(f, "{hz:.2} Hz, expected {expected_hz} Hz"),
+            Self::UnexpectedRate {
+                hz: None,
+                expected_hz,
+            } => write!(f, "too few messages, expected {expected_hz} Hz"),
+            Self::Empty => write!(f, "no messages"),
+            Self::Missing => write!(f, "not in the bag, or no messages"),
+        }
+    }
+}
+
+/// Results of the check.
+#[derive(Debug, Clone)]
+pub struct Report {
+    /// Results of topics, sorted by the name.
+    pub topics: Vec<TopicHealth>,
+    /// Whether the bag has no messages at all, which is also a problem.
+    pub is_empty: bool,
+}
+
+impl Report {
+    pub fn has_problems(&self) -> bool {
+        self.is_empty || self.topics.iter().any(|topic| !topic.problems.is_empty())
+    }
+}
+
+/// Checks topics from the time of messages.
+///
+/// Gaps are detected only in topics whose period is known or which are specified with the maximum
+/// interval, because others such as logs are silent by nature. Topics that start late are not
+/// problems, because nodes often start after the recording.
+///
+/// # Arguments
+/// * `topics` - Names of all topics in the bag, including the ones without messages.
+/// * `times` - Time of messages by the topic name, which must be of the same clock.
+/// * `options` - Options of the check.
+pub fn check(
+    topics: impl IntoIterator<Item = String>,
+    mut times: HashMap<String, Vec<u64>>,
+    options: &CheckOptions,
+) -> Report {
+    // the end is decided from all topics, even if only some of them are checked
+    let end_ns = times.values().flatten().copied().max();
+
+    let registered: BTreeSet<_> = topics.into_iter().chain(times.keys().cloned()).collect();
+    let expected_topics = options.expected_rates.iter().map(|rate| &rate.topic);
+    let specified: BTreeSet<_> = options
+        .topics
+        .iter()
+        .chain(expected_topics)
+        .cloned()
+        .collect();
+    let targets = match options.topics.is_empty() {
+        true => registered.union(&specified).cloned().collect(),
+        false => specified.clone(),
+    };
+
+    let topics = targets
+        .into_iter()
+        .map(|name| {
+            let times = times.remove(&name).unwrap_or_default();
+            if times.is_empty() {
+                let problem = match registered.contains(&name) {
+                    true => Problem::Empty,
+                    false => Problem::Missing,
+                };
+                // some topics are normally silent
+                let is_problem = specified.contains(&name);
+                return TopicHealth {
+                    name,
+                    count: 0,
+                    rate: None,
+                    max_gap_sec: None,
+                    problems: is_problem.then_some(problem).into_iter().collect(),
+                };
+            }
+            let is_specified = specified.contains(&name);
+            check_topic(name, times, end_ns.unwrap_or(0), is_specified, options)
+        })
+        .collect();
+
+    Report {
+        topics,
+        is_empty: end_ns.is_none(),
+    }
+}
+
+fn check_topic(
+    name: String,
+    mut times: Vec<u64>,
+    end_ns: u64,
+    is_specified: bool,
+    options: &CheckOptions,
+) -> TopicHealth {
+    // messages are not always stored in the order of time
+    times.sort_unstable();
+    let rate = to_rate(&times);
+    let expected_hz = options
+        .expected_rates
+        .iter()
+        .find(|expected| expected.topic == name)
+        .map(|expected| expected.hz);
+
+    // the expected period is reliable even if messages are too few or irregular
+    let period = expected_hz
+        .map(|hz| 1.0 / hz)
+        .or_else(|| rate.as_ref()?.period_sec);
+    let max_gap_sec = match options.max_gap_sec {
+        Some(max_gap) => (is_specified || period.is_some()).then_some(max_gap),
+        None => period.map(|period| (period * GAP_RATIO).max(MIN_GAP_SEC)),
+    };
+
+    let mut problems = Vec::new();
+    if let Some(max_gap) = max_gap_sec {
+        for pair in times.windows(2) {
+            let (start_ns, end_ns) = (pair[0], pair[1]);
+            if to_sec(start_ns, end_ns) > max_gap {
+                problems.push(Problem::Gap { start_ns, end_ns });
+            }
+        }
+        if let Some(&last_ns) = times.last()
+            && to_sec(last_ns, end_ns) > max_gap
+        {
+            problems.push(Problem::Stopped { last_ns, end_ns });
+        }
+    }
+
+    if let Some(expected_hz) = expected_hz {
+        let hz = rate.as_ref().map(|rate| rate.mean_hz);
+        let tolerance = expected_hz * options.rate_tolerance;
+        if hz.is_none_or(|hz| (hz - expected_hz).abs() > tolerance) {
+            problems.push(Problem::UnexpectedRate { hz, expected_hz });
+        }
+    }
+
+    TopicHealth {
+        name,
+        count: times.len(),
+        rate,
+        max_gap_sec,
+        problems,
+    }
+}
+
+/// Returns statistics of sorted timestamps.
+fn to_rate(timestamps: &[u64]) -> Option<RateStats> {
+    let duration = to_sec(*timestamps.first()?, *timestamps.last()?);
+    if duration <= 0.0 {
+        return None;
+    }
+    let mut intervals: Vec<_> = timestamps
+        .windows(2)
+        .map(|pair| to_sec(pair[0], pair[1]))
+        .collect();
+    intervals.sort_unstable_by(f64::total_cmp);
+
+    let count = intervals.len() as f64;
+    let mean = duration / count;
+    let variance = intervals
+        .iter()
+        .map(|sec| (sec - mean).powi(2))
+        .sum::<f64>()
+        / count;
+
+    let median = intervals[intervals.len() / 2];
+    let regular = intervals
+        .iter()
+        .filter(|sec| (0.5 * median..=1.5 * median).contains(*sec))
+        .count() as f64;
+    let is_periodic = timestamps.len() >= MIN_PERIODIC_COUNT
+        && median > 0.0
+        && regular / count >= MIN_PERIODIC_RATIO;
+
+    Some(RateStats {
+        mean_hz: 1.0 / mean,
+        jitter_sec: variance.sqrt(),
+        max_interval_sec: *intervals.last()?,
+        period_sec: is_periodic.then_some(median),
+    })
+}
+
+fn to_sec(start_ns: u64, end_ns: u64) -> f64 {
+    end_ns.saturating_sub(start_ns) as f64 / 1e9
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MS: u64 = 1_000_000;
+
+    /// Returns timestamps every 100 ms in the range of milliseconds.
+    fn every_100ms(start: u64, end: u64) -> Vec<u64> {
+        (start..end).step_by(100).map(|ms| ms * MS).collect()
+    }
+
+    fn check_topics(topics: &[(&str, Vec<u64>)], options: &CheckOptions) -> Vec<TopicHealth> {
+        let times = topics.iter().cloned();
+        let times = times.map(|(k, v)| (k.to_string(), v)).collect();
+        check(Vec::new(), times, options).topics
+    }
+
+    fn problems(timestamps: Vec<u64>, options: &CheckOptions) -> Vec<Problem> {
+        // another topic is recorded for 10 seconds
+        let topics = [("/a", timestamps), ("/b", every_100ms(0, 10_001))];
+        check_topics(&topics, options).remove(0).problems
+    }
+
+    fn expect(topic: &str, hz: f64) -> CheckOptions {
+        CheckOptions {
+            topics: Vec::new(),
+            max_gap_sec: None,
+            expected_rates: vec![ExpectedRate {
+                topic: topic.to_string(),
+                hz,
+            }],
+            rate_tolerance: 0.1,
+        }
+    }
+
+    #[test]
+    fn test_rate() {
+        let topics = check_topics(&[("/a", every_100ms(0, 10_001))], &Default::default());
+        let rate = topics[0].rate.as_ref().unwrap();
+        assert_eq!(topics[0].count, 101);
+        assert!((rate.mean_hz - 10.0).abs() < 1e-9);
+        assert!(rate.jitter_sec < 1e-9);
+        assert_eq!(rate.max_interval_sec, 0.1);
+        assert_eq!(rate.period_sec, Some(0.1));
+    }
+
+    #[test]
+    fn test_rate_of_few_messages() {
+        assert_eq!(to_rate(&[]), None);
+        assert_eq!(to_rate(&[1]), None);
+        assert_eq!(to_rate(&[1, 1]), None);
+        assert_eq!(to_rate(&[0, 100 * MS]).unwrap().period_sec, None);
+    }
+
+    #[test]
+    fn test_gap() {
+        let mut timestamps = every_100ms(0, 4_000);
+        timestamps.extend(every_100ms(6_000, 10_001));
+        // the order of messages does not matter
+        timestamps.reverse();
+        let gap = Problem::Gap {
+            start_ns: 3_900 * MS,
+            end_ns: 6_000 * MS,
+        };
+        assert_eq!(problems(timestamps.clone(), &Default::default()), [gap]);
+
+        let options = CheckOptions {
+            max_gap_sec: Some(3.0),
+            ..Default::default()
+        };
+        assert_eq!(problems(timestamps, &options), []);
+    }
+
+    #[test]
+    fn test_short_delay_is_not_gap() {
+        let mut timestamps = every_100ms(0, 4_000);
+        timestamps.extend(every_100ms(4_300, 10_001));
+        assert_eq!(problems(timestamps, &Default::default()), []);
+    }
+
+    #[test]
+    fn test_late_start_and_early_stop() {
+        assert_eq!(
+            problems(every_100ms(5_000, 10_001), &Default::default()),
+            []
+        );
+        assert_eq!(
+            problems(every_100ms(0, 5_001), &Default::default()),
+            [Problem::Stopped {
+                last_ns: 5_000 * MS,
+                end_ns: 10_000 * MS,
+            }]
+        );
+    }
+
+    #[test]
+    fn test_irregular_topic_has_no_gap() {
+        let timestamps = (0..30).map(|i| i * i * 5 * MS).collect();
+        assert_eq!(problems(timestamps, &Default::default()), []);
+    }
+
+    #[test]
+    fn test_specified_topics() {
+        let topics = [
+            ("/a", every_100ms(0, 1_000)),
+            ("/b", every_100ms(0, 1_000)),
+            ("/c", every_100ms(0, 10_000)),
+        ];
+        let options = CheckOptions {
+            topics: vec!["/a".to_string(), "/x".to_string()],
+            ..expect("/b", 10.0)
+        };
+        let result = check_topics(&topics, &options);
+        let names: Vec<_> = result.iter().map(|topic| topic.name.as_str()).collect();
+        assert_eq!(names, ["/a", "/b", "/x"]);
+        // the end is decided from all topics
+        assert!(matches!(result[0].problems[..], [Problem::Stopped { .. }]));
+        assert_eq!(result[2].problems, [Problem::Missing]);
+    }
+
+    #[test]
+    fn test_max_gap_of_irregular_topic() {
+        // 2 of 5 messages are dropped, and also all of them for 3 seconds
+        let timestamps: Vec<_> = every_100ms(0, 10_001)
+            .into_iter()
+            .enumerate()
+            .filter(|(i, _)| i % 5 < 3 && !(40..70).contains(i))
+            .map(|(_, time)| time)
+            .collect();
+        let mut options = CheckOptions {
+            max_gap_sec: Some(1.0),
+            ..Default::default()
+        };
+        assert_eq!(problems(timestamps.clone(), &options), []);
+        options.topics.push("/a".to_string());
+        assert!(matches!(
+            problems(timestamps, &options)[..],
+            [Problem::Gap { .. }]
+        ));
+    }
+
+    #[test]
+    fn test_early_stop_of_few_messages() {
+        // the rate is correct until it stops
+        assert!(matches!(
+            problems(every_100ms(0, 500), &expect("/a", 10.0))[..],
+            [Problem::Stopped { .. }]
+        ));
+    }
+
+    #[test]
+    fn test_topic_without_messages() {
+        let check = |options| {
+            let times = HashMap::from([("/a".to_string(), every_100ms(0, 1_000))]);
+            check(["/a", "/quiet"].map(String::from), times, &options)
+        };
+        let report = check(CheckOptions::default());
+        assert_eq!(report.topics[1].name, "/quiet");
+        assert_eq!(report.topics[1].count, 0);
+        assert!(!report.has_problems());
+
+        for options in [
+            expect("/quiet", 10.0),
+            CheckOptions {
+                topics: vec!["/quiet".to_string()],
+                ..Default::default()
+            },
+        ] {
+            let report = check(options);
+            let quiet = report.topics.last().unwrap();
+            assert_eq!(quiet.problems, [Problem::Empty]);
+        }
+    }
+
+    #[test]
+    fn test_empty_bag() {
+        let report = check(Vec::new(), HashMap::new(), &Default::default());
+        assert!(report.is_empty);
+        assert!(report.has_problems());
+    }
+
+    #[test]
+    fn test_expected_rate() {
+        let timestamps = || every_100ms(0, 10_001);
+        assert_eq!(problems(timestamps(), &expect("/a", 10.5)), []);
+        assert!(matches!(
+            problems(timestamps(), &expect("/a", 20.0))[..],
+            [Problem::UnexpectedRate { hz: Some(_), .. }]
+        ));
+        assert!(matches!(
+            problems(vec![0], &expect("/a", 20.0))[..],
+            [
+                Problem::Stopped { .. },
+                Problem::UnexpectedRate { hz: None, .. }
+            ]
+        ));
+
+        let topics = check_topics(&[("/a", timestamps())], &expect("/c", 10.0));
+        assert_eq!(topics[1].name, "/c");
+        assert_eq!(topics[1].problems, [Problem::Missing]);
+    }
+}

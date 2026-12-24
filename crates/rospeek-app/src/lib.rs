@@ -3,6 +3,7 @@
 pub mod backend;
 pub mod directory;
 pub mod format;
+pub mod health;
 pub mod selection;
 pub mod series;
 pub mod timeline;
