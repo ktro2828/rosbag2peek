@@ -11,16 +11,16 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 license = "Apache-2.0"
 repository = "https://github.com/ktro2828/rosbag2peek"
 keywords = ["ros2", "rosbag", "mcap", "robotics"]
 
 [workspace.dependencies]
-rospeek-app = { version = "0.1.1", path = "crates/rospeek-app" }
-rospeek-core = { version = "0.1.1", path = "crates/rospeek-core" }
-rospeek-db3 = { version = "0.1.1", path = "crates/rospeek-db3" }
-rospeek-gui = { version = "0.1.1", path = "crates/rospeek-gui" }
-rospeek-mcap = { version = "0.1.1", path = "crates/rospeek-mcap" }
-rospeek-tui = { version = "0.1.1", path = "crates/rospeek-tui" }
+rospeek-app = { version = "0.1.2", path = "crates/rospeek-app" }
+rospeek-core = { version = "0.1.2", path = "crates/rospeek-core" }
+rospeek-db3 = { version = "0.1.2", path = "crates/rospeek-db3" }
+rospeek-gui = { version = "0.1.2", path = "crates/rospeek-gui" }
+rospeek-mcap = { version = "0.1.2", path = "crates/rospeek-mcap" }
+rospeek-tui = { version = "0.1.2", path = "crates/rospeek-tui" }
