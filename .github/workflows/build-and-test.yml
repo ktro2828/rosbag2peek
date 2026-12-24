@@ -15,10 +15,12 @@ concurrency:
 jobs:
   build-and-test:
     runs-on: ${{ matrix.os }}
-    continue-on-error: true
     strategy:
+      # show results of all platforms even if one of them fails
+      fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        # skip macOS in pull requests, because its runners are often unavailable for more than 10 minutes
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest", "windows-latest"]' || '["ubuntu-latest", "windows-latest", "macos-latest"]') }}
 
     steps:
       - name: Checkout code
