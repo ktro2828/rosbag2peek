@@ -66,7 +66,6 @@ pub fn read_stamp(data: &[u8]) -> Option<i64> {
 pub struct CdrDecoder<'a> {
     endianness: Endianness,
     cursor: Cursor<&'a [u8]>,
-    /// Whether the data was compressed by `ros2 bag record --compression-mode message`.
     is_compressed: bool,
     schemas: HashMap<String, Arc<MessageSchema>>,
 }
