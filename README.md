@@ -225,6 +225,16 @@ rospeek gui <BAG>
 > - Messages in `.db3` recorded by ROS 2 Humble or older, which has no embedded definitions
 > - Empty message types such as `std_msgs/msg/Empty`, whose definitions are recorded as empty
 > - Messages including `wstring`
+> - Messages recorded with `--compression-mode message`
+
+To decode a bag recorded with `--compression-mode message`, decompress it with `ros2 bag convert -i <BAG> -o output.yaml`, where `output.yaml` is as follows:
+
+```yaml
+output_bags:
+  - uri: decompressed
+    storage_id: mcap
+    all_topics: true
+```
 
 ## 🤝 Contributing
 

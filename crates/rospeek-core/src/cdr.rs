@@ -13,6 +13,10 @@ use crate::{
     flatten_json,
 };
 
+/// First bytes of data compressed by zstd. CDR-encoded data never starts with them, because its
+/// first byte is always 0.
+const ZSTD_MAGIC: [u8; 4] = [0x28, 0xb5, 0x2f, 0xfd];
+
 #[derive(Debug)]
 enum Endianness {
     Little, // Little-endian 0x01
@@ -62,6 +66,7 @@ pub fn read_stamp(data: &[u8]) -> Option<i64> {
 pub struct CdrDecoder<'a> {
     endianness: Endianness,
     cursor: Cursor<&'a [u8]>,
+    is_compressed: bool,
     schemas: HashMap<String, Arc<MessageSchema>>,
 }
 
@@ -74,6 +79,7 @@ impl<'a> CdrDecoder<'a> {
         Self {
             endianness: Endianness::from(data),
             cursor: Cursor::new(skip_header(data)),
+            is_compressed: data.starts_with(&ZSTD_MAGIC),
             schemas: HashMap::new(),
         }
     }
@@ -86,6 +92,7 @@ impl<'a> CdrDecoder<'a> {
         Self {
             endianness: Endianness::Little,
             cursor: Cursor::new(&[]),
+            is_compressed: false,
             schemas: schemas.schemas().clone(),
         }
     }
@@ -97,6 +104,7 @@ impl<'a> CdrDecoder<'a> {
     pub fn reset(&mut self, data: &'a [u8]) -> &mut Self {
         self.endianness = Endianness::from(data);
         self.cursor = Cursor::new(skip_header(data));
+        self.is_compressed = data.starts_with(&ZSTD_MAGIC);
         self
     }
 
@@ -105,6 +113,13 @@ impl<'a> CdrDecoder<'a> {
     /// # Arguments
     /// * `schema` - ROS message schema
     pub fn decode(&mut self, schema: &MessageSchema) -> RosPeekResult<serde_json::Value> {
+        if self.is_compressed {
+            bail!("Message is compressed, run `ros2 bag convert` first");
+        }
+        self.decode_fields(schema)
+    }
+
+    fn decode_fields(&mut self, schema: &MessageSchema) -> RosPeekResult<serde_json::Value> {
         let mut object = serde_json::Map::new();
 
         for field in schema.fields.iter() {
@@ -149,7 +164,7 @@ impl<'a> CdrDecoder<'a> {
             // === nested structures ===
             _ => {
                 let nested_schema = self.get_schema(field.type_name())?;
-                self.decode(nested_schema.as_ref())
+                self.decode_fields(nested_schema.as_ref())
             }
         }
     }
