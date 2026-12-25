@@ -1,5 +1,7 @@
 use std::collections::HashMap;
 
+use crate::health::{Problem, find_periodic_gaps};
+
 /// Number of divisions of the time axis to count messages.
 pub const BINS: usize = 400;
 pub const SPEEDS: [f64; 6] = [0.1, 0.5, 1.0, 2.0, 5.0, 10.0];
@@ -21,6 +23,9 @@ pub struct Lane {
     /// Timestamps and offsets of messages, sorted by the timestamp.
     messages: Vec<(u64, usize)>,
     pub histogram: Histogram,
+    /// Gaps and the early stop in the order of time, which are the same as the ones in
+    /// [`crate::health::check`]. They have [`Problem::silent_range`].
+    pub gaps: Vec<Problem>,
 }
 
 /// Time of all messages in the bag.
@@ -38,6 +43,8 @@ impl Timeline {
     /// * `start_ns` - Start of the bag.
     /// * `end_ns` - End of the bag.
     pub fn new(timestamps: HashMap<String, Vec<u64>>, start_ns: u64, end_ns: u64) -> Self {
+        // the end stored in the bag can be wrong
+        let last_ns = timestamps.values().flatten().max().copied();
         let mut total = vec![0; BINS];
         let lanes = timestamps
             .into_iter()
@@ -50,7 +57,9 @@ impl Timeline {
                 }
                 let mut messages: Vec<_> = timestamps.into_iter().zip(0..).collect();
                 messages.sort_unstable();
+                let times: Vec<_> = messages.iter().map(|(time, _)| *time).collect();
                 let lane = Lane {
+                    gaps: find_periodic_gaps(&times, last_ns.unwrap_or(end_ns)),
                     messages,
                     histogram: Histogram::new(bins),
                 };
@@ -64,6 +73,17 @@ impl Timeline {
             lanes,
             total: Histogram::new(total),
         }
+    }
+
+    /// Returns the position of the time from 0 at the start to 1 at the end of the bag. The time out
+    /// of the range is put in the edge.
+    pub fn position(&self, time_ns: u64) -> f64 {
+        to_position(time_ns, self.start_ns, self.end_ns)
+    }
+
+    /// Returns the number of topics with gaps.
+    pub fn gap_topic_count(&self) -> usize {
+        self.lanes.values().filter(|it| !it.gaps.is_empty()).count()
     }
 
     /// Returns the offset of the latest message of the topic at the time.
@@ -86,12 +106,17 @@ impl Timeline {
     }
 }
 
-/// Returns the division including the time. The time out of the range is put in the edge, in case
-/// the start and end stored in the bag are wrong.
+/// Returns the division including the time.
 fn to_bin(time_ns: u64, start_ns: u64, end_ns: u64) -> usize {
+    ((to_position(time_ns, start_ns, end_ns) * BINS as f64) as usize).min(BINS - 1)
+}
+
+/// Returns the position from 0 to 1. The time out of the range is put in the edge, in case the start
+/// and end stored in the bag are wrong.
+fn to_position(time_ns: u64, start_ns: u64, end_ns: u64) -> f64 {
     let duration = end_ns.saturating_sub(start_ns).max(1);
     let elapsed = time_ns.saturating_sub(start_ns).min(duration);
-    ((elapsed as f64 / duration as f64 * BINS as f64) as usize).min(BINS - 1)
+    elapsed as f64 / duration as f64
 }
 
 /// Cursor on the time axis of the bag.
@@ -192,7 +217,10 @@ impl Playback {
 
 #[cfg(test)]
 mod tests {
+    use rospeek_core::{MessageInfo, Stamp};
+
     use super::*;
+    use crate::health::check;
 
     fn playback() -> Playback {
         let timestamps = HashMap::from([("/foo".to_string(), vec![100, 300, 200])]);
@@ -246,6 +274,50 @@ mod tests {
         assert!(!playback.playing);
         assert!(playback.toggle());
         assert_eq!(playback.cursor_ns(), Some(100));
+    }
+
+    #[test]
+    fn test_gaps() {
+        const MS: u64 = 1_000_000;
+        let every_100ms = |start: u64, end: u64| (start..end).step_by(100).map(|ms| ms * MS);
+        // the order of messages does not matter
+        let mut gap: Vec<_> = every_100ms(0, 4_000)
+            .chain(every_100ms(6_000, 10_000))
+            .collect();
+        gap.reverse();
+        let timestamps = HashMap::from([
+            ("/gap".to_string(), gap),
+            ("/stopped".to_string(), every_100ms(0, 5_000).collect()),
+            ("/late".to_string(), every_100ms(5_000, 10_000).collect()),
+            ("/irregular".to_string(), vec![0, 100 * MS, 5_000 * MS]),
+            ("/empty".to_string(), Vec::new()),
+        ]);
+        // the end stored in the bag is wrong
+        let timeline = Timeline::new(timestamps.clone(), 0, 20_000 * MS);
+        let gap = Problem::Gap {
+            start_ns: 3_900 * MS,
+            end_ns: 6_000 * MS,
+        };
+        let stopped = Problem::Stopped {
+            last_ns: 4_900 * MS,
+            end_ns: 9_900 * MS,
+        };
+        assert_eq!(timeline.lanes["/gap"].gaps, [gap]);
+        assert_eq!(timeline.lanes["/stopped"].gaps, [stopped]);
+        assert_eq!(timeline.gap_topic_count(), 2);
+
+        // the command and the timeline agree with each other
+        let to_message = |log_time| MessageInfo {
+            log_time,
+            size: 0,
+            stamp: Stamp::None,
+        };
+        let messages = timestamps
+            .into_iter()
+            .map(|(topic, times)| (topic, times.into_iter().map(to_message).collect()));
+        for topic in check(Vec::new(), messages.collect(), &Default::default()).topics {
+            assert_eq!(topic.problems, timeline.lanes[&topic.name].gaps);
+        }
     }
 
     #[test]

@@ -109,6 +109,17 @@ pub enum Problem {
     Missing,
 }
 
+impl Problem {
+    /// Returns the time when messages were not recorded, or `None` for other problems.
+    pub fn silent_range(&self) -> Option<(u64, u64)> {
+        match *self {
+            Self::Gap { start_ns, end_ns } => Some((start_ns, end_ns)),
+            Self::Stopped { last_ns, end_ns } => Some((last_ns, end_ns)),
+            _ => None,
+        }
+    }
+}
+
 impl fmt::Display for Problem {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
@@ -261,23 +272,10 @@ fn check_topic(
         .or_else(|| rate.as_ref()?.period_sec);
     let max_gap_sec = match options.max_gap_sec {
         Some(max_gap) => (is_specified || period.is_some()).then_some(max_gap),
-        None => period.map(|period| (period * GAP_RATIO).max(MIN_GAP_SEC)),
+        None => period.map(to_max_gap),
     };
 
-    let mut problems = Vec::new();
-    if let Some(max_gap) = max_gap_sec {
-        for pair in times.windows(2) {
-            let (start_ns, end_ns) = (pair[0], pair[1]);
-            if to_sec(start_ns, end_ns) > max_gap {
-                problems.push(Problem::Gap { start_ns, end_ns });
-            }
-        }
-        if let Some(&last_ns) = times.last()
-            && to_sec(last_ns, end_ns) > max_gap
-        {
-            problems.push(Problem::Stopped { last_ns, end_ns });
-        }
-    }
+    let mut problems = max_gap_sec.map_or(Vec::new(), |max_gap| find_gaps(&times, end_ns, max_gap));
 
     if let Some(expected_hz) = expected_hz {
         let hz = rate.as_ref().map(|rate| rate.mean_hz);
@@ -322,6 +320,41 @@ fn check_topic(
         max_gap_sec,
         problems,
     }
+}
+
+/// Returns gaps and the early stop of a topic if it is periodic, in the same way as [`check`]
+/// without options.
+///
+/// # Arguments
+/// * `timestamps` - Sorted timestamps of the topic.
+/// * `end_ns` - Time of the last message in the bag.
+pub(crate) fn find_periodic_gaps(timestamps: &[u64], end_ns: u64) -> Vec<Problem> {
+    to_rate(timestamps)
+        .and_then(|rate| rate.period_sec)
+        .map_or(Vec::new(), |period| {
+            find_gaps(timestamps, end_ns, to_max_gap(period))
+        })
+}
+
+/// Returns the maximum interval allowed for the period in seconds.
+fn to_max_gap(period_sec: f64) -> f64 {
+    (period_sec * GAP_RATIO).max(MIN_GAP_SEC)
+}
+
+/// Returns intervals of sorted timestamps longer than the maximum in seconds.
+fn find_gaps(timestamps: &[u64], end_ns: u64, max_gap_sec: f64) -> Vec<Problem> {
+    let mut gaps: Vec<_> = timestamps
+        .windows(2)
+        .map(|pair| (pair[0], pair[1]))
+        .filter(|&(start_ns, end_ns)| to_sec(start_ns, end_ns) > max_gap_sec)
+        .map(|(start_ns, end_ns)| Problem::Gap { start_ns, end_ns })
+        .collect();
+    if let Some(&last_ns) = timestamps.last()
+        && to_sec(last_ns, end_ns) > max_gap_sec
+    {
+        gaps.push(Problem::Stopped { last_ns, end_ns });
+    }
+    gaps
 }
 
 /// Returns statistics of sorted timestamps.

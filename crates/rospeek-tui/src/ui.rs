@@ -9,6 +9,7 @@ use ratatui::{
 use rospeek_app::{
     backend::Backend,
     format::{format_count, format_duration, format_size, format_storage},
+    health::Problem,
     series::{MAX_SERIES, to_relative_sec},
     timeline::{Histogram, Playback},
 };
@@ -475,11 +476,17 @@ fn draw_timeline(
             let to_sec = |ns: u64| (ns - timeline.start_ns) as f64 / 1e9;
             let cursor = playback.cursor_ns().unwrap_or(timeline.start_ns);
             let icon = if playback.playing { " ▶ " } else { " ⏸ " };
-            vec![
+            let mut state = vec![
                 icon.fg(ACCENT),
                 format!("{:.3} / {:.3} s", to_sec(cursor), to_sec(timeline.end_ns)).bold(),
                 format!("  ×{}  Space: play or pause", playback.speed).dim(),
-            ]
+            ];
+            match timeline.gap_topic_count() {
+                0 => {}
+                1 => state.push("  Gaps in 1 topic".red()),
+                count => state.push(format!("  Gaps in {count} topics").red()),
+            }
+            state
         }
     };
     let rows = area.rows().collect::<Vec<_>>();
@@ -495,11 +502,14 @@ fn draw_timeline(
             Layout::horizontal([Constraint::Length(width), Constraint::Min(0)])
                 .spacing(1)
                 .areas(*row);
-        let (name, histogram) = match lane {
-            None => ("Bag", Some(&timeline.total)),
+        let (name, histogram, gaps) = match lane {
+            None => ("Bag", Some(&timeline.total), &[][..]),
             Some(index) => {
                 let name = topics.topics[*index].name.as_str();
-                (name, timeline.lanes.get(name).map(|lane| &lane.histogram))
+                match timeline.lanes.get(name) {
+                    Some(lane) => (name, Some(&lane.histogram), &lane.gaps[..]),
+                    None => (name, None, &[][..]),
+                }
             }
         };
         // the end of the name is more important than the namespace
@@ -507,19 +517,24 @@ fn draw_timeline(
         let label: String = name.chars().skip(hidden).collect();
         frame.render_widget(Line::from(label).dim().right_aligned(), label_area);
 
-        let cursor = playback.cursor_ns().unwrap_or(timeline.start_ns) - timeline.start_ns;
-        let duration = timeline.end_ns.saturating_sub(timeline.start_ns).max(1);
-        let ratio = cursor as f64 / duration as f64;
+        let ratio = timeline.position(playback.cursor_ns().unwrap_or(timeline.start_ns));
         let cursor = (ratio * f64::from(track.width.saturating_sub(1))).round() as usize;
         let columns = histogram.map_or(Vec::new(), |histogram| {
             to_columns(histogram, track.width as usize)
         });
+        let ranges = gaps
+            .iter()
+            .filter_map(Problem::silent_range)
+            .map(|(start_ns, end_ns)| (timeline.position(start_ns), timeline.position(end_ns)));
+        let is_gap = to_gap_columns(ranges, &columns);
         let track_line: Vec<_> = (0..track.width as usize)
             .map(|x| {
                 let symbol = columns.get(x).copied().unwrap_or(" ");
                 if x == cursor {
                     // keep the cursor visible on both blank and full columns
                     "┃".bold().reversed()
+                } else if is_gap.get(x).copied().unwrap_or(false) {
+                    if symbol == " " { "░" } else { symbol }.red()
                 } else {
                     symbol.fg(ACCENT)
                 }
@@ -543,6 +558,32 @@ fn to_columns(histogram: &Histogram, width: usize) -> Vec<&'static str> {
             BARS[level.div_ceil(u64::from(histogram.max.max(1))) as usize]
         })
         .collect()
+}
+
+/// Returns whether to mark each column as a gap.
+///
+/// # Arguments
+/// * `gaps` - Start and end of gaps from 0 to 1.
+/// * `columns` - Bars returned by [`to_columns`].
+fn to_gap_columns(gaps: impl Iterator<Item = (f64, f64)>, columns: &[&str]) -> Vec<bool> {
+    let mut is_gap = vec![false; columns.len()];
+    let Some(last) = columns.len().checked_sub(1) else {
+        return is_gap;
+    };
+    let to_column = |position: f64| ((position * columns.len() as f64) as usize).min(last);
+    for (start, end) in gaps {
+        let (start, end) = (to_column(start), to_column(end));
+        let mut is_marked = false;
+        for x in (start..=end).filter(|x| columns[*x] == " ") {
+            is_gap[x] = true;
+            is_marked = true;
+        }
+        // all columns have messages if the gap is short
+        if !is_marked {
+            is_gap[(start + end) / 2] = true;
+        }
+    }
+    is_gap
 }
 
 fn draw_footer<B: Backend>(app: &App<B>, frame: &mut Frame, area: Rect) {
@@ -617,4 +658,24 @@ fn to_block(title: Line<'_>, focused: bool) -> Block<'_> {
 
 fn to_marker(open: bool) -> Span<'static> {
     if open { "▾ " } else { "▸ " }.dim()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_to_gap_columns() {
+        let to_marks = |gaps: &[(f64, f64)], columns: &[&str]| -> String {
+            let marks = to_gap_columns(gaps.iter().copied(), columns);
+            marks.iter().map(|it| if *it { 'x' } else { '.' }).collect()
+        };
+        // only blank columns are marked, except for the gap too short to have one
+        let columns = ["█", "█", " ", " ", "█", "█", "█", " "];
+        assert_eq!(to_marks(&[(0.24, 0.51)], &columns), "..xx....");
+        assert_eq!(to_marks(&[(0.64, 0.65)], &columns), ".....x..");
+        assert_eq!(to_marks(&[(0.8, 1.0)], &columns), ".......x");
+        assert_eq!(to_marks(&[], &columns), "........");
+        assert_eq!(to_marks(&[(0.0, 1.0)], &[]), "");
+    }
 }

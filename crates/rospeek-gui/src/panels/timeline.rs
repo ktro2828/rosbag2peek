@@ -1,13 +1,18 @@
 use egui::{
     Align2, ComboBox, CursorIcon, Key, Rect, ScrollArea, Sense, Stroke, TextStyle, Ui, pos2, vec2,
 };
-use rospeek_app::timeline::{BINS, Histogram, Playback, SPEEDS, Timeline};
+use rospeek_app::{
+    health::Problem,
+    timeline::{BINS, Histogram, Playback, SPEEDS, Timeline},
+};
 use rospeek_core::Topic;
 
 use crate::theme::accent_color;
 
 const LANE_HEIGHT: f32 = 18.0;
 const LABEL_WIDTH: f32 = 220.0;
+/// Short gaps are widened to this so that they are visible in long bags.
+const MIN_GAP_WIDTH: f32 = 3.0;
 
 /// Operation requested by the user.
 pub enum TimelineAction {
@@ -82,17 +87,28 @@ impl TimelinePanel {
             }
             ui.toggle_value(&mut self.expanded, "All topics")
                 .on_hover_text("Show when messages of each topic are recorded");
+            let gap_count = self.playback.loaded().map_or(0, Timeline::gap_topic_count);
+            if gap_count > 0 {
+                let text = match gap_count {
+                    1 => "⚠ Gaps in 1 topic".to_string(),
+                    _ => format!("⚠ Gaps in {gap_count} topics"),
+                };
+                ui.colored_label(ui.visuals().error_fg_color, text)
+                    .on_hover_text(
+                        "Periodic topics were silent for a while, or until the end of the bag",
+                    );
+            }
         });
 
         let Some(Ok(timeline)) = &self.playback.timeline else {
             return action;
         };
-        let mut seek = show_lane(ui, "Bag", &timeline.total, timeline, cursor_ns, false).seek;
+        let mut seek = show_lane(ui, "Bag", &timeline.total, &[], timeline, cursor_ns, false).seek;
         if let Some(topic) = selected.map(|index| &topics[index])
             && let Some(lane) = timeline.lanes.get(&topic.name)
         {
-            let histogram = &lane.histogram;
-            let response = show_lane(ui, &topic.name, histogram, timeline, cursor_ns, true);
+            let (histogram, gaps) = (&lane.histogram, &lane.gaps);
+            let response = show_lane(ui, &topic.name, histogram, gaps, timeline, cursor_ns, true);
             seek = seek.or(response.seek);
         }
         if self.expanded {
@@ -104,14 +120,15 @@ impl TimelinePanel {
                     for index in rows {
                         let topic = &topics[index];
                         let empty = Histogram::new(Vec::new());
-                        let histogram = timeline
+                        let (histogram, gaps) = timeline
                             .lanes
                             .get(&topic.name)
-                            .map_or(&empty, |lane| &lane.histogram);
+                            .map_or((&empty, &[][..]), |lane| (&lane.histogram, &lane.gaps));
                         let response = show_lane(
                             ui,
                             &topic.name,
                             histogram,
+                            gaps,
                             timeline,
                             cursor_ns,
                             selected == Some(index),
@@ -144,6 +161,7 @@ fn show_lane(
     ui: &mut Ui,
     name: &str,
     histogram: &Histogram,
+    gaps: &[Problem],
     timeline: &Timeline,
     cursor_ns: u64,
     selected: bool,
@@ -188,15 +206,47 @@ fn show_lane(
         }
     }
 
+    let to_x = |time_ns| track.left() + track.width() * timeline.position(time_ns) as f32;
+    let to_gap_range = |gap: &Problem| {
+        let (start_ns, end_ns) = gap.silent_range()?;
+        let left = to_x(start_ns).min(track.right() - MIN_GAP_WIDTH);
+        Some((left, to_x(end_ns).max(left + MIN_GAP_WIDTH)))
+    };
+    let gap_color = ui.visuals().error_fg_color;
+    let mut drawn = track.left();
+    for (left, right) in gaps.iter().filter_map(to_gap_range) {
+        // gaps can overlap each other in long bags, because short ones are widened
+        let left = left.max(drawn);
+        if left < right {
+            let mark = Rect::from_min_max(pos2(left, track.top()), pos2(right, track.bottom()));
+            // short ones are drawn over bars, so that they need a strong color
+            let opacity = if right - left > MIN_GAP_WIDTH {
+                0.35
+            } else {
+                1.0
+            };
+            painter.rect_filled(mark, 0, gap_color.gamma_multiply(opacity));
+            drawn = right;
+        }
+    }
+
     let duration = timeline.end_ns.saturating_sub(timeline.start_ns);
-    let ratio = (cursor_ns - timeline.start_ns) as f64 / duration.max(1) as f64;
     let stroke = Stroke::new(2.0_f32, ui.visuals().strong_text_color());
-    let x = track.left() + track.width() * ratio as f32;
+    let x = to_x(cursor_ns);
     painter.vline(x, track.expand(2.0).y_range(), stroke);
 
     let response = ui
         .interact(track, id.with("track"), Sense::click_and_drag())
         .on_hover_cursor(CursorIcon::PointingHand);
+    let hovered_gap = response.hover_pos().and_then(|pos| {
+        gaps.iter().find(|gap| {
+            to_gap_range(gap).is_some_and(|(left, right)| (left..=right).contains(&pos.x))
+        })
+    });
+    let response = match hovered_gap {
+        Some(gap) => response.on_hover_text_at_pointer(gap.to_string()),
+        None => response,
+    };
     let seek = response
         .interact_pointer_pos()
         .filter(|_| response.is_pointer_button_down_on() || response.clicked())
