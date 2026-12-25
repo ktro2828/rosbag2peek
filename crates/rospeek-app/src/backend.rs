@@ -2,8 +2,8 @@ use std::{collections::HashMap, fs, path::Path, sync::Mutex};
 
 use anyhow::bail;
 use rospeek_core::{
-    BagReader, BagStats, ExportFormat, MessageInfo, RawMessage, RosPeekResult, SchemaSet, Stamp,
-    Topic, export_topic, try_decode_series,
+    BagReader, BagStats, ExportFormat, MessageInfo, Query, RawMessage, RosPeekResult, SchemaSet,
+    Stamp, Topic, export_topic, try_decode_series,
 };
 use rospeek_db3::Db3Reader;
 use rospeek_mcap::McapReader;
@@ -89,7 +89,7 @@ impl Backend for ReaderBackend {
 
     fn export(&self, topic: &str, format: ExportFormat, path: &Path) -> RosPeekResult<()> {
         let reader = self.inner.lock().unwrap();
-        export_topic(reader.as_ref(), topic, format, path, None, None, None, None)
+        export_topic(reader.as_ref(), topic, format, path, &Query::default())
     }
 
     fn series(&self, topic: &str, path: &str) -> RosPeekResult<Vec<(u64, f64)>> {

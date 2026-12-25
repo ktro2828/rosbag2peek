@@ -44,7 +44,7 @@ pub enum FieldType {
 }
 
 impl FieldType {
-    fn type_name(&self) -> &str {
+    pub(crate) fn type_name(&self) -> &str {
         match self {
             FieldType::Object(n) => n,
             FieldType::Sequence(n) => n,
@@ -130,6 +130,25 @@ impl SchemaSet {
             type_name == "std_msgs/msg/Header"
                 || (type_name == "builtin_interfaces/msg/Time" && field.name == "stamp")
         })
+    }
+
+    /// Returns the fields of a message type, which are empty for primitive types.
+    pub(crate) fn fields_of(&self, type_name: &str) -> Vec<MessageField> {
+        let field = |name: &str, type_name: &str| MessageField {
+            name: name.to_string(),
+            field_type: FieldType::Object(type_name.to_string()),
+        };
+        match type_name {
+            // the decoder handles these types without their schemas
+            "builtin_interfaces/msg/Time" | "builtin_interfaces/msg/Duration" => {
+                vec![field("sec", "int32"), field("nanosec", "uint32")]
+            }
+            _ => self
+                .schemas
+                .get(type_name)
+                .map(|schema| schema.fields.clone())
+                .unwrap_or_default(),
+        }
     }
 
     pub(crate) fn schemas(&self) -> &HashMap<String, Arc<MessageSchema>> {

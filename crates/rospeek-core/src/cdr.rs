@@ -6,10 +6,10 @@ use std::{
 
 use anyhow::{Context, bail};
 use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use crate::{
-    BagReader, FieldType, MessageField, MessageSchema, RosPeekResult, SchemaSet, Topic,
+    BagReader, FieldPath, FieldType, MessageField, MessageSchema, RosPeekResult, SchemaSet, Topic,
     flatten_json,
 };
 
@@ -363,41 +363,75 @@ fn find_topic(reader: &dyn BagReader, topic: &str) -> RosPeekResult<Topic> {
         .ok_or_else(|| anyhow::anyhow!("Topic not found: {topic}"))
 }
 
+/// Messages of a topic to decode, and their fields to keep.
+#[derive(Debug, Clone, Default)]
+pub struct Query {
+    /// Fields to keep, or empty to keep whole messages.
+    pub fields: Vec<FieldPath>,
+    /// The start time to decode messages from.
+    pub since: Option<u64>,
+    /// The end time to decode messages to.
+    pub until: Option<u64>,
+    /// Maximum number of messages to decode.
+    pub limit: Option<usize>,
+    /// Number of messages to skip after filtering.
+    pub offset: Option<usize>,
+}
+
+/// Decodes messages of a topic in parallel, and converts each of them.
+fn decode_messages<T: Send>(
+    reader: &dyn BagReader,
+    topic: &str,
+    query: &Query,
+    convert: impl Fn(Value) -> RosPeekResult<T> + Sync,
+) -> RosPeekResult<Vec<T>> {
+    let topic_info = find_topic(reader, topic)?;
+    let schemas = SchemaSet::load(reader, &topic_info.type_name)?;
+    for field in &query.fields {
+        field.validate(&schemas)?;
+    }
+
+    let messages =
+        reader.read_messages_range(topic, query.since, query.until, query.limit, query.offset)?;
+
+    messages
+        .par_iter()
+        .map_init(
+            || CdrDecoder::from_schemas(&schemas),
+            |decoder, msg| convert(decoder.reset(&msg.data).decode(schemas.root())?),
+        )
+        .collect()
+}
+
 /// Decodes messages for a given topic into JSON parallel.
 ///
 /// # Arguments
 /// * `reader` - The bag reader to read messages from.
 /// * `topic` - The topic to decode messages for.
-/// * `since` - The start time to decode messages from.
-/// * `until` - The end time to decode messages to.
-/// * `limit` - Optional maximum number of messages to decode.
-/// * `offset` - Optional number of messages to skip after filtering.
+/// * `query` - The messages and fields to decode.
 ///
 /// # Returns
-/// A vector of JSON values representing the decoded messages.
+/// A vector of JSON values representing the decoded messages. If fields are given, each value is an
+/// object from their paths to their values, which are null if arrays are shorter than the index.
 pub fn try_decode_json(
     reader: &dyn BagReader,
     topic: &str,
-    since: Option<u64>,
-    until: Option<u64>,
-    limit: Option<usize>,
-    offset: Option<usize>,
+    query: &Query,
 ) -> RosPeekResult<Vec<serde_json::Value>> {
-    let topic_info = find_topic(reader, topic)?;
-
-    let schemas = SchemaSet::load(reader, &topic_info.type_name)?;
-
-    let messages = reader.read_messages_range(topic, since, until, limit, offset)?;
-
-    let values = messages
-        .par_iter()
-        .map_init(
-            || CdrDecoder::from_schemas(&schemas),
-            |decoder, msg| decoder.reset(&msg.data).decode(schemas.root()),
-        )
-        .collect::<RosPeekResult<Vec<_>>>()?;
-
-    Ok(values)
+    decode_messages(reader, topic, query, |message| {
+        if query.fields.is_empty() {
+            return Ok(message);
+        }
+        let selected: Map<_, _> = query
+            .fields
+            .iter()
+            .map(|field| {
+                let value = field.select(&message).unwrap_or(Value::Null);
+                (field.to_string(), value)
+            })
+            .collect();
+        Ok(Value::Object(selected))
+    })
 }
 
 /// Decode a topic into a CSV format.
@@ -405,34 +439,39 @@ pub fn try_decode_json(
 /// # Arguments
 /// * `reader` - The bag reader to read messages from.
 /// * `topic` - The topic to decode.
-/// * `since` - The start time to decode messages from.
-/// * `until` - The end time to decode messages to.
-/// * `limit` - Optional maximum number of messages to decode.
-/// * `offset` - Optional number of messages to skip after filtering.
+/// * `query` - The messages and fields to decode.
 ///
 /// # Returns
-/// A tuple containing the column names and rows of the decoded CSV.
+/// A tuple containing the column names and rows of the decoded CSV. Columns are in the order of the
+/// given fields, or in the alphabetical order if whole messages are decoded.
 pub fn try_decode_csv(
     reader: &dyn BagReader,
     topic: &str,
-    since: Option<u64>,
-    until: Option<u64>,
-    limit: Option<usize>,
-    offset: Option<usize>,
-) -> RosPeekResult<(BTreeSet<String>, Vec<Vec<String>>)> {
-    let json_values = try_decode_json(reader, topic, since, until, limit, offset)?;
-
-    let objects = json_values
-        .iter()
-        .filter_map(Value::as_object)
-        .map(flatten_json)
-        .collect::<RosPeekResult<Vec<_>>>()?;
+    query: &Query,
+) -> RosPeekResult<(Vec<String>, Vec<Vec<String>>)> {
+    let objects = decode_messages(reader, topic, query, |message| {
+        if query.fields.is_empty() {
+            return message
+                .as_object()
+                .map_or_else(|| Ok(Map::new()), flatten_json);
+        }
+        let mut row = Map::new();
+        for field in &query.fields {
+            if let Some(value) = field.select(&message) {
+                // flattened one by one, because values of overlapping fields would be merged
+                row.extend(flatten_json(&Map::from_iter([(field.to_string(), value)]))?);
+            }
+        }
+        Ok(row)
+    })?;
 
     // messages can have different columns, because empty arrays are not included
-    let columns: BTreeSet<_> = objects
-        .iter()
-        .flat_map(|object| object.keys().cloned())
-        .collect();
+    let names: BTreeSet<_> = objects.iter().flat_map(|object| object.keys()).collect();
+    let columns = if query.fields.is_empty() {
+        names.into_iter().cloned().collect()
+    } else {
+        to_columns(&query.fields, &names)
+    };
     let rows = objects
         .iter()
         .map(|object| {
@@ -445,6 +484,29 @@ pub fn try_decode_csv(
     Ok((columns, rows))
 }
 
+/// Returns column names in the order of fields. Every field has a column even without any values.
+fn to_columns(fields: &[FieldPath], names: &BTreeSet<&String>) -> Vec<String> {
+    let mut columns = Vec::new();
+    for field in fields {
+        let field = field.to_string();
+        let prefix = format!("{field}.");
+        let mut matched: Vec<_> = names
+            .iter()
+            .filter(|name| **name == &field || name.starts_with(&prefix))
+            .map(|name| name.to_string())
+            .collect();
+        if matched.is_empty() {
+            matched.push(field);
+        }
+        for name in matched {
+            if !columns.contains(&name) {
+                columns.push(name);
+            }
+        }
+    }
+    columns
+}
+
 pub fn try_decode_binary<'a>(
     decoder: &mut CdrDecoder<'a>,
     schema: &MessageSchema,
@@ -453,4 +515,21 @@ pub fn try_decode_binary<'a>(
     let value = decoder.reset(data).decode(schema)?;
 
     Ok(serde_json::to_string_pretty(&value)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_to_columns() {
+        let names = ["a.x", "a.y", "ab", "b"].map(String::from);
+        let columns = |fields: &[&str]| {
+            let fields: Vec<_> = fields.iter().map(|it| it.parse().unwrap()).collect();
+            to_columns(&fields, &names.iter().collect())
+        };
+        assert_eq!(columns(&["b", "a"]), ["b", "a.x", "a.y"]);
+        assert_eq!(columns(&["a.y", "a"]), ["a.y", "a.x"]);
+        assert_eq!(columns(&["c", "b"]), ["c", "b"]);
+    }
 }

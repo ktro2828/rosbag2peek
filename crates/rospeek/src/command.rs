@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 use clap::{Subcommand, ValueEnum};
 use rospeek_app::health::ExpectedRate;
+use rospeek_core::FieldPath;
 
 use crate::check::{parse_expected_rate, parse_positive};
 
@@ -71,6 +72,14 @@ pub(crate) enum Command {
             help = "Output format"
         )]
         format: DumpFormat,
+
+        #[arg(
+            long,
+            value_name = "FIELDS",
+            value_delimiter = ',',
+            help = "Fields to dump, separated by commas (e.g. header.stamp,status[0].level) [default: all fields]"
+        )]
+        fields: Vec<FieldPath>,
 
         #[arg(long, help = "Timestamp in nanoseconds since which to read messages")]
         since: Option<u64>,

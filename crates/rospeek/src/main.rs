@@ -8,7 +8,7 @@ use rospeek_app::{
     backend::create_reader,
     health::{self, CheckOptions},
 };
-use rospeek_core::{BagReader, ExportFormat, RosPeekResult, export_topic};
+use rospeek_core::{BagReader, ExportFormat, Query, RosPeekResult, export_topic};
 use std::{
     cmp::Reverse,
     collections::BTreeMap,
@@ -121,6 +121,7 @@ fn run(command: Command) -> RosPeekResult<ExitCode> {
             bag,
             topic,
             format,
+            fields,
             since,
             until,
             limit,
@@ -141,16 +142,20 @@ fn run(command: Command) -> RosPeekResult<ExitCode> {
                 DumpFormat::Json => ExportFormat::Json,
                 DumpFormat::Csv => ExportFormat::Csv,
             };
+            let query = Query {
+                fields,
+                since,
+                until,
+                limit,
+                offset,
+            };
             let filename = export_format.file_name(&topic);
             export_topic(
                 reader.as_ref(),
                 &topic,
                 export_format,
                 Path::new(&filename),
-                since,
-                until,
-                limit,
-                offset,
+                &query,
             )?;
             print(|out| writeln!(out, "✨Success to save {format:?} to: {filename}"))?;
         }
