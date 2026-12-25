@@ -14,7 +14,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/gui-dark.png">
-  <img src="./docs/assets/gui-light.png" alt="GUI of rospeek, which shows a message of /odom, a plot of its position, and the timeline of all topics" width="820"/>
+  <img src="./docs/assets/gui-light.png" alt="GUI of rospeek, which shows a message of /odom, a plot of its position, and the timeline of all topics with gaps in red" width="820"/>
 </picture>
 
 </div>
@@ -194,7 +194,7 @@ Gaps and early stops are also marked in red on the timelines of the TUI and GUI.
 ### 📟 TUI
 
 <div align="center">
-  <img src="./docs/assets/tui.png" alt="TUI of rospeek, which shows a message of /odom, a plot of its position, and the timeline of all topics" width="820"/>
+  <img src="./docs/assets/tui.png" alt="TUI of rospeek, which shows a message of /odom, a plot of its position, and the timeline of all topics with gaps in red" width="820"/>
 </div>
 
 ```bash
