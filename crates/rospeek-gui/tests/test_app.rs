@@ -88,8 +88,12 @@ impl Backend for FakeBackend {
     }
 
     fn timestamps(&self) -> RosPeekResult<HashMap<String, Vec<u64>>> {
-        let timestamps = (0..COUNT).map(to_timestamp).collect();
-        Ok(HashMap::from([(TOPIC.to_string(), timestamps)]))
+        // the other topic stops in the first half
+        let to_timestamps = |count| (0..count).map(to_timestamp).collect();
+        Ok(HashMap::from([
+            (TOPIC.to_string(), to_timestamps(COUNT)),
+            ("/stopped".to_string(), to_timestamps(COUNT / 4)),
+        ]))
     }
 }
 
@@ -255,6 +259,7 @@ fn test_playback() {
     click(&mut harness, "data");
     wait_for(&mut harness, "#3 ");
     wait_for(&mut harness, "0.000 / 1.000 s");
+    wait_for(&mut harness, "Gaps in 1 topic");
 
     // only the message at the cursor is shown, until the end of the bag
     click(&mut harness, "▶ Play");

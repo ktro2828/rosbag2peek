@@ -45,11 +45,12 @@ impl Backend for FakeBackend {
     }
 
     fn topics(&self) -> RosPeekResult<Vec<Topic>> {
-        let topics = ["/bar", "/foo/data"].map(|name| Topic {
+        // `/quiet` has no messages
+        let topics = ["/bar", "/foo/data", "/quiet"].map(|name| Topic {
             id: 0,
             name: name.to_string(),
             type_name: format!("{}_msgs/msg/Data", &name[1..4]),
-            count: COUNT as u64,
+            count: if name == "/quiet" { 0 } else { COUNT as u64 },
             serialization_format: "cdr".to_string(),
             offered_qos_profiles: None,
         });
@@ -93,11 +94,11 @@ impl Backend for FakeBackend {
     }
 
     fn timestamps(&self) -> RosPeekResult<HashMap<String, Vec<u64>>> {
-        // `/bar` is recorded only in the first half
+        // `/bar` is recorded only in the first half, and stops 0.504 s before the end
         let to_timestamps = |count| (0..count).map(|i| i as u64 * 4_000_000).collect();
         Ok(HashMap::from([
             ("/foo/data".to_string(), to_timestamps(COUNT)),
-            ("/bar".to_string(), to_timestamps(COUNT / 2)),
+            ("/bar".to_string(), to_timestamps(COUNT / 2 - 1)),
         ]))
     }
 }
@@ -280,7 +281,7 @@ fn test_filter_while_opening() {
     let mut harness = Harness::open("test.mcap");
     harness.press(KeyCode::Char('/'));
     harness.type_text("bar");
-    harness.wait_for("2 topics");
+    harness.wait_for("3 topics");
     harness.assert_shown("Filter topics: bar");
     harness.assert_not_shown("foo/");
 }
@@ -421,4 +422,21 @@ fn test_seek() {
     harness.assert_not_shown("/bar ");
     harness.press(KeyCode::Char('t'));
     harness.assert_shown("/bar ");
+}
+
+#[test]
+fn test_gaps_on_timeline() {
+    let mut harness = Harness::open("test.mcap");
+    harness.wait_opened();
+    harness.assert_shown("Gaps in 1 topic");
+    harness.assert_not_shown("░");
+
+    harness.press(KeyCode::Char('t'));
+    let screen = harness.screen();
+    let lane = |name: &str| screen.lines().rfind(|line| line.contains(name)).unwrap();
+    assert!(lane("/bar").contains("░░░"), "{screen}");
+    assert!(!lane("/foo/data").contains("░"), "{screen}");
+    // the lane is blank except for the cursor
+    let (_, track) = lane("/quiet").split_once('┃').unwrap();
+    assert_eq!(track.trim_end_matches('"').trim(), "", "{screen}");
 }

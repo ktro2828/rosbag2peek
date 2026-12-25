@@ -187,6 +187,8 @@ Specify the topics you need with `-t` in CI, because others can be silent by des
 
 The exit code is 0 without problems, 1 with problems, and 2 if the check fails, so that it can be used in CI.
 
+Gaps and early stops are also marked in red on the timelines of the TUI and GUI. They are the ones reported without options.
+
 ### 📟 TUI
 
 <div align="center">
