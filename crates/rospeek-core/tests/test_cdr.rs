@@ -116,6 +116,27 @@ fn test_decode_broken_data() {
 }
 
 #[test]
+fn test_decode_compressed_data() {
+    let schema = MessageSchema {
+        type_name: "foo_msgs/msg/Foo".into(),
+        fields: vec![MessageField {
+            name: "data".into(),
+            field_type: FieldType::Object("uint8".into()),
+        }],
+    };
+
+    // it can be decoded into a wrong value without an error if the type is simple
+    let compressed = [0x28, 0xb5, 0x2f, 0xfd, 0x20, 0x05, 0x29, 0x00];
+    let mut decoder = CdrDecoder::new(&compressed);
+    let error = decoder.decode(&schema).unwrap_err().to_string();
+    assert!(error.contains("`ros2 bag convert`"), "{error}");
+
+    let value = decoder.reset(&[0, 1, 0, 0, 5]).decode(&schema).unwrap();
+    assert_eq!(value["data"], 5);
+    assert!(decoder.reset(&compressed).decode(&schema).is_err());
+}
+
+#[test]
 fn test_read_stamp() {
     let little = [0, 1, 0, 0, 2, 0, 0, 0, 5, 0, 0, 0, 0xff];
     assert_eq!(read_stamp(&little), Some(2_000_000_005));
