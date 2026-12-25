@@ -170,7 +170,15 @@ fn test_read_times_and_sizes() {
     write_mcap(&path, "foo_msgs/msg/Foo", "ros2msg", b"uint8 data\n");
 
     let reader = McapReader::open(&path).unwrap();
-    assert_eq!(reader.read_timestamps().unwrap()["/topic"], [7]);
+    // the time of the recording is used, instead of the one of the publisher
+    assert_eq!(reader.read_timestamps().unwrap()["/topic"], [10]);
+    assert_eq!(reader.read_messages("/topic").unwrap()[0].timestamp, 10);
+    for (since, until, count) in [(10, 10, 1), (7, 7, 0)] {
+        let messages = reader.read_messages_range("/topic", Some(since), Some(until), None, None);
+        assert_eq!(messages.unwrap().len(), count);
+    }
+    let stats = reader.stats();
+    assert_eq!((stats.start_ns, stats.end_ns), (10, 10));
     let info = MessageInfo {
         log_time: 10,
         size: 5,

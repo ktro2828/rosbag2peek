@@ -10,7 +10,8 @@ pub struct Topic {
 
 #[derive(Debug, Clone)]
 pub struct RawMessage {
-    /// UNIX epoch nanoseconds
+    /// Time when the message was recorded in nanoseconds since the Unix epoch, which is the same
+    /// clock as [`BagStats::start_ns`](crate::BagStats::start_ns).
     pub timestamp: u64,
     /// Topic ID
     pub topic_id: u16,
@@ -21,10 +22,7 @@ pub struct RawMessage {
 /// Information of a recorded message without its data.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MessageInfo {
-    /// Time when the message was recorded in nanoseconds since the Unix epoch.
-    ///
-    /// All messages have the time of the same clock, while [`RawMessage::timestamp`] can be of the
-    /// clock of the publisher.
+    /// Time when the message was recorded, which is the same as [`RawMessage::timestamp`].
     pub log_time: u64,
     /// Size of the message data in bytes.
     ///

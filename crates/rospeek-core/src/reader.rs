@@ -69,9 +69,6 @@ pub trait BagReader: Send {
 
     /// Reads the recorded time, the size and the stamp of all messages without keeping their data.
     ///
-    /// The default implementation uses [`RawMessage::timestamp`] as the recorded time, so that
-    /// readers must override it if the timestamp is of another clock.
-    ///
     /// # Arguments
     /// * `with_stamps` - Whether to read stamps, which are [`Stamp::None`] otherwise.
     ///
