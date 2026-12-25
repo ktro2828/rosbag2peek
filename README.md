@@ -183,6 +183,8 @@ Topic          Min delay [ms]     Median [ms]        Max [ms]  Backward    Not s
 - `--max-delay <SEC>` reports longer delays as problems, in either direction. For topics specified in the options, stamps that are not set are also problems. Unreadable stamps are problems for any topics
 - Only messages that start with `std_msgs/msg/Header` or a field named `stamp` are supported. Other topics are listed as `Not checked`, and are not problems
 
+To see when the delay grows, plot it with `D` in the TUI or `Delay` in the GUI.
+
 Specify the topics you need with `-t` in CI, because others can be silent by design. The time is when messages were recorded, not when they were published.
 
 The exit code is 0 without problems, 1 with problems, and 2 if the check fails, so that it can be used in CI.
@@ -200,7 +202,7 @@ Gaps and early stops are also marked in red on the timelines of the TUI and GUI.
 rospeek tui <BAG>
 ```
 
-Messages, search, export, plots of numeric fields, and playback are available like the GUI. Press `?` to see all keys.
+Messages, search, export, plots of numeric fields and the delay, and playback are available like the GUI. Press `?` to see all keys.
 
 ### 🎨 GUI
 
@@ -213,7 +215,7 @@ rospeek gui <BAG>
 ```
 
 - 🌳 **Browse** messages as a tree, search fields, and copy values
-- 📈 **Plot** numeric fields of any topics over time
+- 📈 **Plot** numeric fields of any topics over time, or the delay from stamps to the time messages were recorded
 - ⏯️ **Play** the bag, or seek on the timeline that shows when messages are recorded
 - 💾 **Export** messages of a topic as JSON or CSV
 

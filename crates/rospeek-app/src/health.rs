@@ -285,7 +285,7 @@ fn check_topic(
         }
     }
 
-    let mut delays = to_delays(messages);
+    let mut delays: Vec<_> = messages.iter().filter_map(MessageInfo::delay_sec).collect();
     if let Some(max_delay) = options.max_delay_sec {
         let is_too_long = |delay: &&f64| delay.abs() > max_delay;
         let count = delays.iter().filter(is_too_long).count();
@@ -392,19 +392,6 @@ fn to_rate(timestamps: &[u64]) -> Option<RateStats> {
         max_interval_sec: *intervals.last()?,
         period_sec: is_periodic.then_some(median),
     })
-}
-
-/// Returns the delay of messages in seconds, except for ones without valid stamps.
-fn to_delays(messages: &[MessageInfo]) -> Vec<f64> {
-    messages
-        .iter()
-        .filter_map(|message| match message.stamp {
-            Stamp::Ns(ns) if ns != 0 => {
-                Some((i128::from(message.log_time) - i128::from(ns)) as f64 / 1e9)
-            }
-            _ => None,
-        })
-        .collect()
 }
 
 /// Returns statistics of the delay, or `None` if messages do not have stamps.

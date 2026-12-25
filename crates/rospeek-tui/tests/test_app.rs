@@ -61,7 +61,11 @@ impl Backend for FakeBackend {
         SchemaSet::from_definition(&MessageDefinition {
             type_name: type_name.to_string(),
             encoding: DefinitionEncoding::Ros2Msg,
-            text: "uint8 value\nuint8[2] array\nuint8[] long".to_string(),
+            text: match type_name {
+                "qui_msgs/msg/Data" => "builtin_interfaces/Time stamp",
+                _ => "uint8 value\nuint8[2] array\nuint8[] long",
+            }
+            .to_string(),
         })
     }
 
@@ -91,6 +95,10 @@ impl Backend for FakeBackend {
         Ok((0..COUNT as u64)
             .map(|i| (i * 4_000_000, i as f64))
             .collect())
+    }
+
+    fn delays(&self, _topic: &str) -> RosPeekResult<Vec<(u64, f64)>> {
+        Ok((0..COUNT as u64).map(|i| (i * 4_000_000, 0.25)).collect())
     }
 
     fn timestamps(&self) -> RosPeekResult<HashMap<String, Vec<u64>>> {
@@ -439,4 +447,20 @@ fn test_gaps_on_timeline() {
     // the lane is blank except for the cursor
     let (_, track) = lane("/quiet").split_once('┃').unwrap();
     assert_eq!(track.trim_end_matches('"').trim(), "", "{screen}");
+}
+
+#[test]
+fn test_plot_delay() {
+    let mut harness = Harness::open_messages();
+    harness.press(KeyCode::Char('D'));
+    harness.assert_shown("Messages of this topic do not start with a stamp");
+    harness.assert_not_shown("●");
+
+    // select `/quiet`, whose type starts with a stamp
+    harness.press(KeyCode::Tab);
+    harness.press(KeyCode::End);
+    harness.press(KeyCode::Enter);
+    harness.wait_for("qui_msgs/msg/Data");
+    harness.press(KeyCode::Char('D'));
+    harness.wait_for("● delay [s]  0.25  /quiet");
 }

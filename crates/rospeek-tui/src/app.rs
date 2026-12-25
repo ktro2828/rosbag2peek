@@ -7,10 +7,10 @@ use std::{
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::Frame;
 use rospeek_app::{
-    backend::Backend,
+    backend::{Backend, NO_STAMP},
     selection::Selection,
     timeline::{Playback, SPEEDS},
-    worker::{Event, Notify, SeriesKey, Worker},
+    worker::{Event, Notify, SeriesKey, SeriesSource, Worker},
 };
 use rospeek_core::{BagStats, ExportFormat};
 
@@ -326,7 +326,8 @@ impl<B: Backend + 'static> App<B> {
             KeyCode::Enter => messages.toggle(),
             KeyCode::Right | KeyCode::Char('l') => messages.open(),
             KeyCode::Left | KeyCode::Char('h') if !messages.leave() => self.focus = Focus::Topics,
-            KeyCode::Char('a') => self.add_plot(),
+            KeyCode::Char('a') => self.add_field_plot(),
+            KeyCode::Char('D') => self.add_delay_plot(),
             _ => {}
         }
     }
@@ -350,7 +351,7 @@ impl<B: Backend + 'static> App<B> {
     }
 
     /// Plots the field at the cursor for all messages.
-    fn add_plot(&mut self) {
+    fn add_field_plot(&mut self) {
         let Some(messages) = &self.messages else {
             return;
         };
@@ -359,9 +360,26 @@ impl<B: Backend + 'static> App<B> {
             self.status = Some(Status::Error(text.to_string()));
             return;
         };
+        self.add_plot(SeriesSource::Field(path));
+    }
+
+    /// Plots the delay of all messages of the topic.
+    fn add_delay_plot(&mut self) {
+        let messages = self.messages.as_ref();
+        if messages.and_then(|it| it.selection.is_stamped()) == Some(false) {
+            self.status = Some(Status::Error(NO_STAMP.to_string()));
+            return;
+        }
+        self.add_plot(SeriesSource::Delay);
+    }
+
+    fn add_plot(&mut self, source: SeriesSource) {
+        let Some(messages) = &self.messages else {
+            return;
+        };
         let key = SeriesKey {
             topic: messages.selection.topic.name.clone(),
-            path,
+            source,
         };
         match self.plot.series.add(key.clone()) {
             Ok(true) => self.worker.load_series::<B>(key),

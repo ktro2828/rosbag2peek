@@ -53,7 +53,7 @@ impl Backend for FakeBackend {
         SchemaSet::from_definition(&MessageDefinition {
             type_name: type_name.to_string(),
             encoding: DefinitionEncoding::Ros2Msg,
-            text: "uint8 value\nuint8 other".to_string(),
+            text: "builtin_interfaces/Time stamp\nuint8 value\nuint8 other".to_string(),
         })
     }
 
@@ -70,7 +70,7 @@ impl Backend for FakeBackend {
             .map(|i| RawMessage {
                 timestamp: to_timestamp(i),
                 topic_id: 0,
-                data: vec![0x00, 0x01, 0x00, 0x00, i as u8, 0],
+                data: vec![0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, i as u8, 0],
             })
             .collect())
     }
@@ -85,6 +85,10 @@ impl Backend for FakeBackend {
 
     fn series(&self, _topic: &str, _path: &str) -> RosPeekResult<Vec<(u64, f64)>> {
         Ok((0..COUNT).map(|i| (to_timestamp(i), i as f64)).collect())
+    }
+
+    fn delays(&self, _topic: &str) -> RosPeekResult<Vec<(u64, f64)>> {
+        Ok((0..COUNT).map(|i| (to_timestamp(i), 0.25)).collect())
     }
 
     fn timestamps(&self) -> RosPeekResult<HashMap<String, Vec<u64>>> {
@@ -401,4 +405,16 @@ fn test_open_another_bag_while_exporting() {
     File::create(&path).unwrap();
     wait_for(&mut harness, "Exported to");
     assert!(close_window(&mut harness));
+}
+
+#[test]
+fn test_plot_delay() {
+    let mut harness = open("test.mcap");
+    wait_for(&mut harness, "foo/");
+    click(&mut harness, "foo/");
+    wait_for(&mut harness, "data");
+    click(&mut harness, "data");
+    wait_for(&mut harness, "#3 ");
+    click(&mut harness, "⏱ Delay");
+    wait_for(&mut harness, "⏺ /foo/data delay [s]");
 }

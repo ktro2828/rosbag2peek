@@ -2,13 +2,16 @@ use std::{collections::HashMap, fs, path::Path, sync::Mutex};
 
 use anyhow::bail;
 use rospeek_core::{
-    BagReader, BagStats, ExportFormat, RawMessage, RosPeekResult, SchemaSet, Topic, export_topic,
-    try_decode_series,
+    BagReader, BagStats, ExportFormat, MessageInfo, RawMessage, RosPeekResult, SchemaSet, Stamp,
+    Topic, export_topic, try_decode_series,
 };
 use rospeek_db3::Db3Reader;
 use rospeek_mcap::McapReader;
 
 use crate::directory::DirectoryReader;
+
+/// Reason why the delay is not available.
+pub const NO_STAMP: &str = "Messages of this topic do not start with a stamp";
 
 pub trait Backend: Send + Sync {
     fn open<P: AsRef<Path>>(path: P) -> RosPeekResult<Self>
@@ -34,6 +37,10 @@ pub trait Backend: Send + Sync {
 
     /// Decodes a numeric field of all messages into pairs of the timestamp and the value.
     fn series(&self, topic: &str, path: &str) -> RosPeekResult<Vec<(u64, f64)>>;
+
+    /// Reads the delay of all messages in seconds, which is from the stamp to the recorded time, into
+    /// pairs of the timestamp and the delay. Messages whose stamps are not set are skipped.
+    fn delays(&self, topic: &str) -> RosPeekResult<Vec<(u64, f64)>>;
 
     /// Reads timestamps of all messages by the topic name, in the same order as messages.
     fn timestamps(&self) -> RosPeekResult<HashMap<String, Vec<u64>>>;
@@ -89,9 +96,46 @@ impl Backend for ReaderBackend {
         try_decode_series(self.inner.lock().unwrap().as_ref(), topic, path)
     }
 
+    fn delays(&self, topic: &str) -> RosPeekResult<Vec<(u64, f64)>> {
+        // data of messages is not kept, which can be large
+        let reader = self.inner.lock().unwrap();
+        let mut infos = reader.read_message_infos(true)?;
+        let infos = infos.remove(topic).unwrap_or_default();
+        if infos.iter().any(|info| info.stamp == Stamp::Unreadable)
+            && let Some(topic) = reader.topics()?.iter().find(|it| it.name == topic)
+        {
+            // stamps are also unreadable if the definition is not available, whose error is clearer
+            SchemaSet::load(reader.as_ref(), &topic.type_name)?;
+        }
+        to_delays(infos)
+    }
+
     fn timestamps(&self) -> RosPeekResult<HashMap<String, Vec<u64>>> {
         self.inner.lock().unwrap().read_timestamps()
     }
+}
+
+fn to_delays(mut messages: Vec<MessageInfo>) -> RosPeekResult<Vec<(u64, f64)>> {
+    let has = |stamp| messages.iter().any(|message| message.stamp == stamp);
+    let (has_no_stamp, is_unreadable) = (has(Stamp::None), has(Stamp::Unreadable));
+    let is_unset = has(Stamp::Ns(0));
+    // messages are not always stored in the order of time
+    messages.sort_by_key(|message| message.log_time);
+    let delays: Vec<_> = messages
+        .iter()
+        .filter_map(|message| Some((message.log_time, message.delay_sec()?)))
+        .collect();
+
+    if delays.is_empty() && has_no_stamp {
+        bail!("{NO_STAMP}");
+    }
+    if delays.is_empty() && is_unreadable {
+        bail!("Messages are compressed or broken");
+    }
+    if delays.is_empty() && is_unset {
+        bail!("Stamps are not set");
+    }
+    Ok(delays)
 }
 
 /// Opens a bag file, or a directory made by `ros2 bag record`.
@@ -116,4 +160,35 @@ pub(crate) fn open_file(bag: &Path) -> RosPeekResult<Box<dyn BagReader>> {
     };
 
     Ok(reader)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_to_delays() {
+        let message = |log_time, stamp| MessageInfo {
+            log_time,
+            size: 0,
+            stamp,
+        };
+        // sorted by the time, and messages without valid stamps are skipped
+        let messages = vec![
+            message(3_000_000_000, Stamp::Ns(3_500_000_000)),
+            message(1_000_000_000, Stamp::Ns(900_000_000)),
+            message(2_000_000_000, Stamp::Ns(0)),
+            message(2_500_000_000, Stamp::Unreadable),
+        ];
+        let delays = to_delays(messages).unwrap();
+        assert_eq!(delays, [(1_000_000_000, 0.1), (3_000_000_000, -0.5)]);
+
+        assert!(to_delays(Vec::new()).unwrap().is_empty());
+        let error = to_delays(vec![message(1, Stamp::Ns(0))]).unwrap_err();
+        assert_eq!(error.to_string(), "Stamps are not set");
+        let error = to_delays(vec![message(1, Stamp::None)]).unwrap_err();
+        assert_eq!(error.to_string(), NO_STAMP);
+        let error = to_delays(vec![message(1, Stamp::Unreadable)]).unwrap_err();
+        assert!(error.to_string().contains("compressed"));
+    }
 }
