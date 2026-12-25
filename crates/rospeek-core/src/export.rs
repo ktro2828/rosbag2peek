@@ -4,7 +4,7 @@ use std::{
     path::Path,
 };
 
-use crate::{BagReader, RosPeekResult, try_decode_csv, try_decode_json};
+use crate::{BagReader, Query, RosPeekResult, try_decode_csv, try_decode_json};
 
 /// File format to export decoded messages.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,31 +53,24 @@ impl ExportFormat {
 /// * `topic` - The topic to decode.
 /// * `format` - The format of the file.
 /// * `path` - The path to the file, which is overwritten if it exists.
-/// * `since` - The start time to decode messages from.
-/// * `until` - The end time to decode messages to.
-/// * `limit` - Optional maximum number of messages to decode.
-/// * `offset` - Optional number of messages to skip after filtering.
-#[allow(clippy::too_many_arguments)]
+/// * `query` - The messages and fields to decode.
 pub fn export_topic(
     reader: &dyn BagReader,
     topic: &str,
     format: ExportFormat,
     path: &Path,
-    since: Option<u64>,
-    until: Option<u64>,
-    limit: Option<usize>,
-    offset: Option<usize>,
+    query: &Query,
 ) -> RosPeekResult<()> {
     match format {
         ExportFormat::Json => {
-            let values = try_decode_json(reader, topic, since, until, limit, offset)?;
+            let values = try_decode_json(reader, topic, query)?;
             // serde_json writes each token separately, so buffering is necessary
             let mut writer = BufWriter::new(File::create(path)?);
             serde_json::to_writer_pretty(&mut writer, &values)?;
             writer.flush()?;
         }
         ExportFormat::Csv => {
-            let (columns, rows) = try_decode_csv(reader, topic, since, until, limit, offset)?;
+            let (columns, rows) = try_decode_csv(reader, topic, query)?;
             let mut writer = csv::Writer::from_path(path)?;
             writer.write_record(columns)?;
             for row in rows {

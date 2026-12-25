@@ -131,6 +131,9 @@ rospeek dump <BAG> -t /foo/bar
 # Dump into foo.bar.csv
 rospeek dump <BAG> -t /foo/bar -f csv
 
+# Dump only some fields, whose columns are in this order
+rospeek dump <BAG> -t /odom -f csv --fields header.stamp,pose.pose.position.x,twist.twist.linear.x
+
 # Dump messages between two timestamps in nanoseconds
 rospeek dump <BAG> -t /foo/bar --since 1640995200000000000 --until 1640995260000000000
 
@@ -139,6 +142,17 @@ rospeek dump <BAG> -t /foo/bar --offset 200 --limit 100
 ```
 
 The output file is saved in the current directory, and named after the topic with its namespaces separated by dots.
+
+`--fields` takes paths to fields separated by commas:
+
+| Path              | Value                               |
+| ----------------- | ----------------------------------- |
+| `pose.position.x` | A field of a nested message         |
+| `pose.position`   | All fields of a nested message      |
+| `status[0].level` | A field of an element of an array   |
+| `status.level`    | A field of all elements of an array |
+
+In JSON, each message becomes an object with these paths as the keys. If an array is shorter than the index, the value is `null` in JSON and empty in CSV.
 
 ### 🩺 Health check
 

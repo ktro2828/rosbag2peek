@@ -138,6 +138,27 @@ fn test_unknown_topic() {
 }
 
 #[test]
+fn test_dump_fields() {
+    let dir = tempfile::tempdir().unwrap();
+    write_bag(dir.path());
+    let args = ["dump", "test.mcap", "-t", TOPIC, "-f", "csv", "--fields"];
+
+    let output = run(&[&args[..], &["data"]].concat(), dir.path());
+    assert_eq!(output.status.code(), Some(0));
+    let csv = dir.path().join("test_topic.csv");
+    assert!(fs::read_to_string(&csv).unwrap().starts_with("data\n"));
+    fs::remove_file(&csv).unwrap();
+
+    let output = run(&[&args[..], &["data,dat"]].concat(), dir.path());
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr),
+        "error: Field not found: dat, fields of std_msgs/msg/String are: data\n"
+    );
+    assert!(!csv.exists());
+}
+
+#[test]
 fn test_missing_bag() {
     let dir = tempfile::tempdir().unwrap();
     for bag in ["missing.mcap", "missing.db3"] {

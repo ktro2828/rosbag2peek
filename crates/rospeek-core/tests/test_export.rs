@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use rospeek_core::{
-    BagReader, BagStats, DefinitionEncoding, ExportFormat, MessageDefinition, RawMessage,
+    BagReader, BagStats, DefinitionEncoding, ExportFormat, MessageDefinition, Query, RawMessage,
     RosPeekResult, StorageType, Topic, export_topic, try_decode_series,
 };
 
@@ -61,7 +61,7 @@ impl BagReader for FakeReader {
 
 fn export(topic: &str, format: ExportFormat, path: &Path) -> RosPeekResult<()> {
     let reader = FakeReader::open("")?;
-    export_topic(&reader, topic, format, path, None, None, None, None)
+    export_topic(&reader, topic, format, path, &Query::default())
 }
 
 #[test]
@@ -107,4 +107,41 @@ fn test_decode_series() {
     // the first message does not have the element
     let series = try_decode_series(&reader, "/foo", "a[1]").unwrap();
     assert_eq!(series, [(10, 2.0)]);
+}
+
+fn export_fields(fields: &[&str], format: ExportFormat) -> RosPeekResult<String> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("output");
+    let query = Query {
+        fields: fields
+            .iter()
+            .map(|it| it.parse())
+            .collect::<RosPeekResult<_>>()?,
+        ..Default::default()
+    };
+    export_topic(&FakeReader::open("")?, "/foo", format, &path, &query)?;
+    Ok(std::fs::read_to_string(path)?)
+}
+
+#[test]
+fn test_export_fields() {
+    // columns are in the given order, and the row without the element is kept
+    let text = export_fields(&["b", "a[1]", "b"], ExportFormat::Csv).unwrap();
+    assert_eq!(text, "b,a[1]\n7,\n8,2\n");
+    // a column exists even if no messages have it
+    let text = export_fields(&["a[9]"], ExportFormat::Csv).unwrap();
+    assert_eq!(text.lines().next(), Some("a[9]"));
+
+    let text = export_fields(&["b", "a[1]"], ExportFormat::Json).unwrap();
+    let values: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(
+        values,
+        serde_json::json!([{"a[1]": null, "b": 7}, {"a[1]": 2, "b": 8}])
+    );
+
+    let error = export_fields(&["c"], ExportFormat::Csv).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "Field not found: c, fields of foo_msgs/msg/Foo are: a, b"
+    );
 }
