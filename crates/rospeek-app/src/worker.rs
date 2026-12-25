@@ -1,6 +1,6 @@
 //! Background thread that owns a bag, so that the UI is never blocked by reading.
 
-use std::{collections::HashMap, path::PathBuf, sync::Arc};
+use std::{collections::HashMap, fmt, path::PathBuf, sync::Arc};
 
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use rospeek_core::{BagStats, ExportFormat, RawMessage, RosPeekResult, SchemaSet, Topic};
@@ -23,11 +23,28 @@ pub struct Page {
     pub schemas: Result<Arc<SchemaSet>, String>,
 }
 
-/// Numeric field of a topic.
+/// Values of a topic over time.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SeriesKey {
     pub topic: String,
-    pub path: String,
+    pub source: SeriesSource,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SeriesSource {
+    /// Numeric field at the path.
+    Field(String),
+    /// Time from the stamp to when the message was recorded.
+    Delay,
+}
+
+impl fmt::Display for SeriesSource {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            Self::Field(path) => write!(f, "{path}"),
+            Self::Delay => write!(f, "delay [s]"),
+        }
+    }
 }
 
 pub enum Event {
@@ -114,10 +131,13 @@ impl Worker {
         });
     }
 
-    /// Reads a numeric field of all messages in another thread.
+    /// Reads values of all messages in another thread.
     pub fn load_series<B: Backend + 'static>(&self, key: SeriesKey) {
         self.spawn(move |bag| {
-            let values = B::open(bag).and_then(|backend| backend.series(&key.topic, &key.path));
+            let values = B::open(bag).and_then(|backend| match &key.source {
+                SeriesSource::Field(path) => backend.series(&key.topic, path),
+                SeriesSource::Delay => backend.delays(&key.topic),
+            });
             Event::Series {
                 key,
                 values: to_message(values),

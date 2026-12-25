@@ -77,6 +77,12 @@ impl Selection {
         self.decoded.0.clear();
     }
 
+    /// Returns whether messages start with a stamp, or `None` while loading or if it is unknown.
+    pub fn is_stamped(&self) -> Option<bool> {
+        let schemas = self.page.as_ref()?.schemas.as_ref().ok()?;
+        Some(schemas.is_stamped())
+    }
+
     pub fn is_loading(&self) -> bool {
         self.page
             .as_ref()

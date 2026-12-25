@@ -37,7 +37,7 @@ const SERIES_COLORS: [Color; MAX_SERIES] = [
     Color::LightYellow,
 ];
 
-const KEYS: [(&str, &str); 20] = [
+const KEYS: [(&str, &str); 21] = [
     ("Tab", "Switch topics, messages and plots"),
     ("↑ ↓, j k", "Move the cursor"),
     ("PgUp PgDn, g G", "Scroll, or go to the top or the bottom"),
@@ -49,8 +49,9 @@ const KEYS: [(&str, &str); 20] = [
     ("y", "Copy the value or the message"),
     ("e", "Export messages as JSON or CSV"),
     ("a", "Plot the field at the cursor"),
+    ("D", "Plot the delay from stamps to the recorded time"),
     ("+ -, ← →, 0", "Zoom, move or fit the plot"),
-    ("d", "Remove the selected field from the plot"),
+    ("d", "Remove the selected one from the plot"),
     ("Space", "Play or pause"),
     (", . < >", "Seek by 1 or 10 seconds"),
     ("[ ]", "Previous or next message of the topic"),
@@ -372,7 +373,7 @@ fn draw_plot(
             };
             let line = Line::from(vec![
                 " ● ".fg(SERIES_COLORS[series.slot]),
-                Span::raw(&series.key.path),
+                Span::raw(series.key.source.to_string()),
                 state,
                 format!("  {}", series.key.topic).dim(),
             ]);

@@ -3,7 +3,7 @@ use crate::worker::SeriesKey;
 /// Maximum number of series, which is the number of distinguishable colors.
 pub const MAX_SERIES: usize = 8;
 
-/// Numeric field to plot.
+/// Values to plot.
 pub struct Series<P> {
     pub key: SeriesKey,
     /// Index of the color, which is kept when other series are removed.
@@ -14,7 +14,7 @@ pub struct Series<P> {
 
 impl<P> Series<P> {
     pub fn name(&self) -> String {
-        format!("{} {}", self.key.topic, self.key.path)
+        format!("{} {}", self.key.topic, self.key.source)
     }
 }
 
@@ -41,7 +41,7 @@ impl<P> SeriesList<P> {
         }
         let slot = (0..MAX_SERIES)
             .find(|slot| self.0.iter().all(|series| series.slot != *slot))
-            .ok_or_else(|| format!("Up to {MAX_SERIES} fields can be plotted"))?;
+            .ok_or_else(|| format!("Up to {MAX_SERIES} series can be plotted"))?;
         self.0.push(Series {
             key,
             slot,
@@ -54,7 +54,7 @@ impl<P> SeriesList<P> {
     /// been removed.
     ///
     /// # Arguments
-    /// * `key` - Field of the values.
+    /// * `key` - Source of the values.
     /// * `values` - Pairs of the timestamp and the value.
     /// * `start_ns` - Start of the bag.
     /// * `to_point` - Function to make a point from the time in seconds and the value.
@@ -87,11 +87,12 @@ pub fn to_relative_sec(ns: u64, start_ns: u64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::worker::SeriesSource;
 
     fn key(index: usize) -> SeriesKey {
         SeriesKey {
             topic: "/foo".to_string(),
-            path: index.to_string(),
+            source: SeriesSource::Field(index.to_string()),
         }
     }
 

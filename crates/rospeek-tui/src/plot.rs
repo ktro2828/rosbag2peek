@@ -190,14 +190,14 @@ pub fn format_tick(value: f64, width: f64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use rospeek_app::worker::SeriesKey;
+    use rospeek_app::worker::{SeriesKey, SeriesSource};
 
     use super::*;
 
     fn add(view: &mut PlotView, path: &str, times: impl Iterator<Item = u64>) {
         let key = SeriesKey {
             topic: "/foo".to_string(),
-            path: path.to_string(),
+            source: SeriesSource::Field(path.to_string()),
         };
         view.series.add(key.clone()).unwrap();
         let values = times.map(|time| (time, 0.0)).collect();

@@ -32,6 +32,19 @@ pub struct MessageInfo {
     pub stamp: Stamp,
 }
 
+impl MessageInfo {
+    /// Returns the time in seconds from the stamp to when the message was recorded, or `None` if
+    /// the stamp is unknown or not set. It is negative if the stamp is later.
+    pub fn delay_sec(&self) -> Option<f64> {
+        match self.stamp {
+            Stamp::Ns(ns) if ns != 0 => {
+                Some((i128::from(self.log_time) - i128::from(ns)) as f64 / 1e9)
+            }
+            _ => None,
+        }
+    }
+}
+
 /// Stamp that a message has at the beginning of its data.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stamp {

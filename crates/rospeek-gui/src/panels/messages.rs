@@ -3,9 +3,10 @@ use egui::{
     collapsing_header::CollapsingState,
 };
 use rospeek_app::{
+    backend::NO_STAMP,
     format::{dump_bytes, format_count, format_time},
     selection::{Decoded, DecodedMessages, Selection},
-    worker::{Page, PageRequest},
+    worker::{Page, PageRequest, SeriesSource},
 };
 use rospeek_core::{ExportFormat, RawMessage};
 
@@ -35,13 +36,9 @@ pub struct ViewOptions {
 
 /// Operation requested by the user.
 pub enum Action {
-    LoadPage {
-        offset: usize,
-        limit: usize,
-    },
+    LoadPage { offset: usize, limit: usize },
     Export(ExportFormat),
-    /// Plot the field at the path.
-    Plot(String),
+    Plot(SeriesSource),
 }
 
 /// Shows messages and returns the requested operation.
@@ -77,7 +74,7 @@ pub fn show(ui: &mut Ui, selection: &mut Selection, options: &mut ViewOptions) -
             } else {
                 show_messages(ui, page, messages, decoded, options)
             };
-            action = action.or(path.map(Action::Plot));
+            action = action.or(path.map(|path| Action::Plot(SeriesSource::Field(path))));
         }
         Err(e) => {
             ui.colored_label(ui.visuals().error_fg_color, e);
@@ -164,6 +161,16 @@ fn show_toolbar(ui: &mut Ui, selection: &Selection, options: &mut ViewOptions) -
         );
 
         ui.separator();
+        let delay = ui
+            .add_enabled(
+                selection.is_stamped() != Some(false),
+                Button::new("⏱ Delay"),
+            )
+            .on_hover_text("Plot the delay from stamps to when messages were recorded")
+            .on_disabled_hover_text(NO_STAMP);
+        if delay.clicked() {
+            action = Some(Action::Plot(SeriesSource::Delay));
+        }
         ui.menu_button("💾 Export", |ui| {
             for (format, label) in [(ExportFormat::Json, "JSON"), (ExportFormat::Csv, "CSV")] {
                 if ui.button(format!("All messages as {label}")).clicked() {

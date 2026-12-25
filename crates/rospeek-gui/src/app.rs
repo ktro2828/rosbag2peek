@@ -10,7 +10,7 @@ use rospeek_app::{
     selection::Selection,
     series::to_relative_sec,
     topics::TopicTree,
-    worker::{Event, SeriesKey, Worker},
+    worker::{Event, SeriesKey, SeriesSource, Worker},
 };
 use rospeek_core::{BagStats, ExportFormat, Topic};
 
@@ -205,13 +205,13 @@ impl<B: Backend + 'static> App<B> {
         self.exporting += 1;
     }
 
-    fn add_plot(&mut self, path: String) {
+    fn add_plot(&mut self, source: SeriesSource) {
         let (Some(selection), Some(worker)) = (&self.selection, &self.worker) else {
             return;
         };
         let key = SeriesKey {
             topic: selection.topic.name.clone(),
-            path,
+            source,
         };
         match self.plot.add(key.clone()) {
             Ok(true) => worker.load_series::<B>(key),
@@ -466,7 +466,7 @@ impl<B: Backend + 'static> App<B> {
             match messages::show(ui, selection, &mut self.view_options) {
                 Some(Action::LoadPage { offset, limit }) => self.browse_page(offset, limit),
                 Some(Action::Export(format)) => self.export_dialog(format),
-                Some(Action::Plot(path)) => self.add_plot(path),
+                Some(Action::Plot(source)) => self.add_plot(source),
                 None => {}
             }
         } else if self.bag.is_some() {
