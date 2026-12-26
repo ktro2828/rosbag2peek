@@ -1,6 +1,6 @@
 # Limitations
 
-The following messages cannot be decoded, so that `dump`, `search`, and the contents of messages in the TUI and GUI are not available. `info` and `show` still work.
+The following messages cannot be decoded, so that `dump`, `search`, and the contents of messages in the TUI and GUI are not available. `info` still works, and `show` shows the time and size.
 
 | Messages                                     | Reason                                  |
 | -------------------------------------------- | --------------------------------------- |

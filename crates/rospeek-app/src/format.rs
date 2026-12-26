@@ -60,6 +60,14 @@ pub fn format_time(ns: u64) -> String {
     format!("{}.{:03}", ns_to_iso(ns), ns / 1_000_000 % 1000)
 }
 
+/// Formats nanoseconds since the Unix epoch without rounding, such as
+/// `2026-01-01 09:00:00.000537456 UTC`.
+///
+/// Messages can be lost if a rounded time is passed to options such as `--until`.
+pub fn format_exact_time(ns: u64) -> String {
+    format!("{}.{:09} UTC", ns_to_iso(ns), ns % 1_000_000_000)
+}
+
 /// Converts bytes to string representation.
 pub fn dump_bytes(bytes: &[u8], max_line: usize) -> String {
     const CHUNK_SIZE: usize = 16;

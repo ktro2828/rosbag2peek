@@ -3,6 +3,7 @@ mod command;
 mod dump;
 mod info;
 mod search;
+mod show;
 mod topic;
 
 use anyhow::{Context, ensure};
@@ -27,6 +28,7 @@ use crate::{
     dump::dump,
     info::Info,
     search::write_matches,
+    show::write_messages,
     topic::ensure_topic,
 };
 
@@ -108,24 +110,33 @@ fn run(command: Command) -> RosPeekResult<ExitCode> {
         Command::Show {
             bag,
             topic,
+            fields,
+            filters,
+            since,
+            until,
             count,
             offset,
+            brief,
         } => {
             let reader = open_bag(&bag)?;
             ensure_topic(reader.as_ref(), &bag, &topic)?;
-
-            let messages = reader.read_messages_range(&topic, None, None, count, offset)?;
+            let (since, until) = resolve_range(reader.as_ref(), since, until)?;
+            let query = Query {
+                fields,
+                log_time: false,
+                filters,
+                since,
+                until,
+                limit: count,
+                offset,
+            };
+            let mut result = Ok(());
             print(|out| {
-                messages.iter().enumerate().try_for_each(|(i, msg)| {
-                    writeln!(
-                        out,
-                        "[{}] t = {} ns, {} bytes",
-                        i,
-                        msg.timestamp,
-                        msg.data.len()
-                    )
-                })
+                let (written, read) = write_messages(out, reader.as_ref(), &topic, &query, brief);
+                result = read;
+                written
             })?;
+            result?;
         }
         Command::Dump {
             bag,

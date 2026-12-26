@@ -73,16 +73,51 @@ rospeek info <BAG> --filter nav_msgs/msg/Odometry --json | jq -r '.topics[].name
 
 ## Messages of a topic
 
-`show` lists the [recorded time](../reference/fields-conditions-time.md#time) and size of messages without decoding them, so that it works for any bags:
+`show` prints the [recorded time](../reference/fields-conditions-time.md#time), the size and the content of messages:
 
 ```console
-$ rospeek show robot_demo -t /odom --count 3
-[0] t = 1767258000000537456 ns, 724 bytes
-[1] t = 1767258000023389734 ns, 724 bytes
-[2] t = 1767258000043055098 ns, 724 bytes
+$ rospeek show robot_demo -t /diagnostics --count 1
+[0] 2026-01-01 09:00:00.134944980 UTC, 93 bytes
+header:
+  frame_id: ""
+  stamp:
+    nanosec: 134944980
+    sec: 1767258000
+status:
+  - hardware_id: ""
+    level: 0
+    message: "OK"
+    name: "motor_driver"
+    values:
+      - key: "temperature"
+        value: "40.0"
 ```
 
-To see their contents, use [`dump`](export.md), the [TUI](tui.md) or the [GUI](gui.md).
+Choose [fields](../reference/fields-conditions-time.md#paths), messages that match a [condition](../reference/fields-conditions-time.md#conditions), or a range of [time](../reference/fields-conditions-time.md#time) in the same way as [`dump`](export.md):
+
+```console
+$ rospeek show robot_demo -t /odom --where "pose.pose.position.x < -7" --since +10s --count 1 --fields pose.pose.position
+[0] 2026-01-01 09:00:20.103840286 UTC, 724 bytes
+pose.pose.position:
+  x: -7.013550997883405
+  y: 3.3738595770102537
+  z: 0.0
+```
+
+- The number in the brackets is the one of messages before it, which can be passed to `--offset`. With `--where`, only messages that match are counted
+- Arrays are cut after 100 elements, or 1,000 elements in all arrays of a message, and texts after 1,000 characters. Use [`dump`](export.md) to get all of them
+- Messages that [cannot be decoded](../reference/limitations.md) are shown without the content
+
+`--brief` shows only the time and size, which is faster and works for any bags:
+
+```console
+$ rospeek show robot_demo -t /odom --count 3 --brief
+[0] 2026-01-01 09:00:00.000537456 UTC, 724 bytes
+[1] 2026-01-01 09:00:00.023389734 UTC, 724 bytes
+[2] 2026-01-01 09:00:00.043055098 UTC, 724 bytes
+```
+
+To browse messages interactively, use the [TUI](tui.md) or the [GUI](gui.md).
 
 If the topic is not found, similar names are suggested:
 
