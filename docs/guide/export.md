@@ -12,6 +12,22 @@ rospeek dump <BAG> -t /foo/bar -f csv
 
 The file is saved in the current directory, and named after the topic with its namespaces separated by dots.
 
+## Choose the destination
+
+`-o` writes into another file, which is overwritten if it exists. The format is chosen by its extension unless `-f` is given:
+
+```bash
+rospeek dump <BAG> -t /odom -o results/run1.csv
+```
+
+`-o -` writes into stdout, so that messages can be passed to other commands such as [jq](https://jqlang.org):
+
+```bash
+rospeek dump <BAG> -t /odom -o - | jq '.[0].pose.pose.position'
+```
+
+Other output, such as errors, is always written into stderr.
+
 ## Choose fields
 
 `--fields` takes [paths to fields](../reference/fields-conditions-time.md#paths) separated by commas. In CSV, columns are in this order:

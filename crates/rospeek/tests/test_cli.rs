@@ -99,13 +99,18 @@ fn test_show_with_closed_stdout() {
 
 #[test]
 fn test_dump_with_closed_stdout() {
-    // the file must be written even if nobody reads the progress
     let dir = tempfile::tempdir().unwrap();
     let bag = write_bag(dir.path());
     let args = ["dump", &bag, "--topic", TOPIC];
-    assert_quiet_success(&run_with_closed_stdout(&args, dir.path()));
+    let output = run_with_closed_stdout(&args, dir.path());
+    assert!(output.status.success(), "{output:?}");
     let json = fs::read_to_string(dir.path().join("test_topic.json")).unwrap();
     assert!(json.contains("\"hi\""), "{json}");
+
+    for format in ["json", "csv"] {
+        let args = ["dump", &bag, "--topic", TOPIC, "-o", "-", "-f", format];
+        assert_quiet_success(&run_with_closed_stdout(&args, dir.path()));
+    }
 }
 
 fn run(args: &[&str], dir: &Path) -> Output {
@@ -173,9 +178,8 @@ fn test_dump_where() {
     for (more, count) in [(&[][..], 1), (&["--where", "data != 'hi'"], 0)] {
         let output = run(&[&args[..], more].concat(), dir.path());
         assert_eq!(output.status.code(), Some(0));
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let expected = format!(">> Dumped messages: {count}\n");
-        assert!(stdout.contains(&expected), "{stdout}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.starts_with(&format!("Dumped {count} ")), "{stderr}");
         let json = fs::read_to_string(dir.path().join("test_topic.json")).unwrap();
         assert_eq!(json.contains("\"hi\""), count == 1, "{json}");
     }
@@ -186,6 +190,66 @@ fn test_dump_where() {
         String::from_utf8_lossy(&output.stderr),
         "error: Invalid operator in `data > hi`, use == or != for string\n"
     );
+}
+
+#[test]
+fn test_dump_output() {
+    let dir = tempfile::tempdir().unwrap();
+    write_bag(dir.path());
+    let dump = |args: &[&str]| {
+        let args = [&["dump", "test.mcap", "-t", TOPIC], args].concat();
+        let output = run(&args, dir.path());
+        (
+            output.status.code().unwrap(),
+            String::from_utf8(output.stdout).unwrap(),
+            String::from_utf8(output.stderr).unwrap(),
+        )
+    };
+    let count_files = || fs::read_dir(dir.path()).unwrap().count();
+    let json = "[\n  {\n    \"data\": \"hi\"\n  }\n]";
+    let csv = "data\n\"\"\"hi\"\"\"\n";
+
+    // only messages are written into stdout
+    assert_eq!(dump(&["-o", "-"]), (0, format!("{json}\n"), String::new()));
+    let args = ["-o", "-", "-f", "csv"];
+    assert_eq!(dump(&args), (0, csv.to_string(), String::new()));
+    let (code, stdout, stderr) = dump(&["-o", "-", "--fields", "foo"]);
+    assert_eq!((code, stdout.as_str()), (1, ""));
+    assert!(stderr.starts_with("error: Field not found"), "{stderr}");
+    assert_eq!(count_files(), 1);
+
+    // the format is chosen by the extension, unless it is specified
+    for (args, path, expected) in [
+        (&["-o", "a.csv"][..], "a.csv", csv),
+        (&["-o", "a.CSV"], "a.CSV", csv),
+        (&["-o", "a.txt"], "a.txt", json),
+        (&["-o", "b.json", "-f", "csv"], "b.json", csv),
+        (&[], "test_topic.json", json),
+    ] {
+        let status = format!("Dumped 1 message into {path}\n");
+        assert_eq!(dump(args), (0, String::new(), status));
+        assert_eq!(fs::read_to_string(dir.path().join(path)).unwrap(), expected);
+    }
+
+    let (code, _, stderr) = dump(&["-o", "missing/a.json"]);
+    assert_eq!(code, 1);
+    assert!(
+        stderr.starts_with("error: failed to create missing/a.json: "),
+        "{stderr}"
+    );
+
+    // bags are never overwritten
+    let bag = fs::read(dir.path().join("test.mcap")).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("test.mcap", dir.path().join("link.json")).unwrap();
+    for path in ["test.mcap", "new.DB3", "link.json"] {
+        if path == "link.json" && !cfg!(unix) {
+            continue;
+        }
+        let error = format!("error: cannot write messages into a bag file: {path}\n");
+        assert_eq!(dump(&["-o", path]), (1, String::new(), error));
+    }
+    assert_eq!(fs::read(dir.path().join("test.mcap")).unwrap(), bag);
 }
 
 #[test]
@@ -535,10 +599,10 @@ fn test_time_range() {
         ];
         let output = run(&args, dir.path());
         assert!(output.status.success(), "{output:?}");
-        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(
-            stdout.contains(&format!("messages: {expected}\n")),
-            "{since} {until}: {stdout}"
+            stderr.starts_with(&format!("Dumped {expected} ")),
+            "{since} {until}: {stderr}"
         );
     }
 

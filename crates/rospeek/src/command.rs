@@ -68,10 +68,17 @@ pub(crate) enum Command {
             short,
             long,
             value_enum,
-            default_value = "json",
-            help = "Output format"
+            help = "Output format [default: from the extension of --output, or json]"
         )]
-        format: DumpFormat,
+        format: Option<DumpFormat>,
+
+        #[arg(
+            short,
+            long,
+            value_name = "PATH",
+            help = "File to write, or - for stdout [default: named after the topic in the current directory]"
+        )]
+        output: Option<PathBuf>,
 
         #[arg(
             long,
