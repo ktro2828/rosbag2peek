@@ -86,11 +86,11 @@ impl Timeline {
         self.lanes.values().filter(|it| !it.gaps.is_empty()).count()
     }
 
-    /// Returns the offset of the latest message of the topic at the time.
-    fn offset_at(&self, topic: &str, time_ns: u64) -> Option<usize> {
+    /// Returns the timestamp and the offset of the latest message of the topic at the time.
+    fn message_at(&self, topic: &str, time_ns: u64) -> Option<(u64, usize)> {
         let messages = &self.lanes.get(topic)?.messages;
         let count = messages.partition_point(|(time, _)| *time <= time_ns);
-        Some(messages[count.checked_sub(1)?].1)
+        Some(messages[count.checked_sub(1)?])
     }
 
     /// Returns the time of the message next to the one at the time, or of the previous one.
@@ -124,6 +124,9 @@ pub struct Playback {
     /// `None` while loading.
     pub timeline: Option<Result<Timeline, String>>,
     cursor_ns: u64,
+    /// Topic, timestamp and offset of the message that the cursor has jumped to, because others can
+    /// have the same timestamp. It is `None` once the cursor is moved.
+    target: Option<(String, (u64, usize))>,
     pub playing: bool,
     /// Ratio to the real time, such as one of [`SPEEDS`].
     pub speed: f64,
@@ -134,6 +137,7 @@ impl Default for Playback {
         Self {
             timeline: None,
             cursor_ns: 0,
+            target: None,
             playing: false,
             speed: 1.0,
         }
@@ -144,6 +148,7 @@ impl Playback {
     pub fn set_timeline(&mut self, timeline: Result<Timeline, String>) {
         if let Ok(timeline) = &timeline {
             self.cursor_ns = timeline.start_ns;
+            self.target = None;
         }
         self.timeline = Some(timeline);
     }
@@ -155,13 +160,40 @@ impl Playback {
 
     /// Returns the offset of the message at the cursor.
     pub fn current_offset(&self, topic: &str) -> Option<usize> {
-        self.loaded()?.offset_at(topic, self.cursor_ns)
+        self.current_message(topic).map(|(_, offset)| offset)
+    }
+
+    /// Returns the timestamp and the offset of the message at the cursor.
+    pub fn current_message(&self, topic: &str) -> Option<(u64, usize)> {
+        let timeline = self.loaded()?;
+        match &self.target {
+            Some((target, message)) if target == topic => Some(*message),
+            _ => timeline.message_at(topic, self.cursor_ns),
+        }
+    }
+
+    /// Returns whether the cursor has jumped to a message of the topic, and is not moved since then.
+    pub fn is_jumped(&self, topic: &str) -> bool {
+        matches!(&self.target, Some((target, _)) if target == topic)
+    }
+
+    /// Moves the cursor to the message with the timestamp and the offset, and stops the playback so
+    /// that it can be read. Returns whether the timeline is available.
+    pub fn jump(&mut self, topic: &str, message: (u64, usize)) -> bool {
+        if self.loaded().is_none() {
+            return false;
+        }
+        self.seek(message.0);
+        self.target = Some((topic.to_string(), message));
+        self.playing = false;
+        true
     }
 
     /// Moves the cursor, which is limited to the range of the bag.
     pub fn seek(&mut self, time_ns: u64) {
         if let Some(Ok(timeline)) = &self.timeline {
             self.cursor_ns = time_ns.clamp(timeline.start_ns, timeline.end_ns);
+            self.target = None;
         }
     }
 
@@ -198,6 +230,7 @@ impl Playback {
         self.playing = !self.playing;
         if self.playing && self.cursor_ns >= timeline.end_ns {
             self.cursor_ns = timeline.start_ns;
+            self.target = None;
         }
         self.playing
     }
@@ -210,6 +243,7 @@ impl Playback {
                 .cursor_ns
                 .saturating_add(elapsed_ns)
                 .min(timeline.end_ns);
+            self.target = None;
             self.playing = self.cursor_ns < timeline.end_ns;
         }
     }
@@ -258,6 +292,33 @@ mod tests {
         assert_eq!(playback.cursor_ns(), Some(200));
         playback.seek_by(-1.0);
         assert_eq!(playback.cursor_ns(), Some(100));
+    }
+
+    #[test]
+    fn test_jump() {
+        // messages have the same timestamp, and the last one is out of the range of the bag
+        let timestamps = HashMap::from([
+            ("/foo".to_string(), vec![100, 200, 200, 200, 900]),
+            ("/bar".to_string(), vec![200]),
+        ]);
+        let mut playback = Playback::default();
+        assert!(!playback.jump("/foo", (200, 2)));
+        playback.set_timeline(Ok(Timeline::new(timestamps, 100, 500)));
+
+        playback.playing = true;
+        assert!(playback.jump("/foo", (200, 2)));
+        assert!(!playback.playing);
+        assert_eq!(playback.cursor_ns(), Some(200));
+        assert_eq!(playback.current_offset("/foo"), Some(2));
+        assert_eq!(playback.current_offset("/bar"), Some(0));
+
+        playback.jump("/foo", (900, 4));
+        assert_eq!(playback.cursor_ns(), Some(500));
+        assert_eq!(playback.current_offset("/foo"), Some(4));
+
+        // the cursor decides the message again once it is moved
+        playback.seek(200);
+        assert_eq!(playback.current_offset("/foo"), Some(3));
     }
 
     #[test]

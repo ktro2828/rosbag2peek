@@ -3,6 +3,7 @@ use std::path::Path;
 use rospeek_core::{
     BagReader, BagStats, DefinitionEncoding, ExportFormat, MessageDefinition, Query, RawMessage,
     RosPeekResult, StorageType, Topic, export_topic, try_decode_csv, try_decode_series,
+    try_find_messages,
 };
 
 /// Reader with `/foo`, where the first message has an empty array and is newer than the second.
@@ -96,6 +97,18 @@ fn test_file_is_not_created_on_failure() {
 
     assert!(export("/bar", ExportFormat::Json, &path).is_err());
     assert!(!path.exists());
+}
+
+#[test]
+fn test_find_messages() {
+    let reader = FakeReader::open("").unwrap();
+    let find = |filter: &str| try_find_messages(&reader, "/foo", &filter.parse().unwrap());
+
+    // the second message is older
+    assert_eq!(find("b >= 7").unwrap(), [(10, 1), (20, 0)]);
+    assert_eq!(find("b == 7").unwrap(), [(20, 0)]);
+    assert!(find("b == 0").unwrap().is_empty());
+    assert!(find("c == 0").is_err());
 }
 
 #[test]

@@ -232,6 +232,11 @@ impl MessageList {
         self.follow && self.current.is_none()
     }
 
+    /// Returns whether the message that the user has jumped to is not loaded yet.
+    pub fn is_jumping(&self) -> bool {
+        self.follow && self.current.is_some() && self.selection.current_index().is_none()
+    }
+
     /// Returns the path of the field at the cursor if it can be plotted.
     pub fn plotted_path(&self) -> Option<String> {
         match &self.current()?.content {
@@ -289,17 +294,13 @@ impl MessageList {
             return;
         };
 
-        let shown = match (self.follow, self.current) {
+        let shown = match (self.follow, self.selection.current_index()) {
             (false, _) => 0..messages.len(),
             (true, None) => 0..0,
-            // the nearest one is shown while the page is loading
-            (true, Some(current)) => {
-                let index = current
-                    .saturating_sub(page.request.offset)
-                    .min(messages.len().saturating_sub(1));
+            (true, Some(index)) => {
                 // others will not be shown again soon
                 self.selection.decoded.keep_only(index);
-                index..(index + 1).min(messages.len())
+                index..index + 1
             }
         };
         for index in shown {

@@ -226,7 +226,7 @@ Gaps and early stops are also marked in red on the timelines of the TUI and GUI.
 rospeek tui <BAG>
 ```
 
-Messages, search, export, plots of numeric fields and the delay, and playback are available like the GUI. Press `?` to see all keys.
+Messages, search, export, plots of numeric fields and the delay, jumps to matched messages, and playback are available like the GUI. Press `?` to see all keys.
 
 ### 🎨 GUI
 
@@ -240,6 +240,7 @@ rospeek gui <BAG>
 
 - 🌳 **Browse** messages as a tree, search fields, and copy values
 - 📈 **Plot** numeric fields of any topics over time, or the delay from stamps to the time messages were recorded
+- 🎯 **Jump** to messages that match a condition such as `status.level >= 1`, which is the same as [`--where`](#-decode-and-export)
 - ⏯️ **Play** the bag, or seek on the timeline that shows when messages are recorded
 - 💾 **Export** messages of a topic as JSON or CSV
 

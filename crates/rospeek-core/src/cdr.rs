@@ -5,7 +5,7 @@ use std::{
 };
 
 use anyhow::{Context, bail};
-use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
+use rayon::iter::{IndexedParallelIterator, IntoParallelRefIterator, ParallelIterator};
 use serde_json::{Map, Value, json};
 
 use crate::{
@@ -357,6 +357,44 @@ pub fn try_decode_series(
     let mut series: Vec<_> = values.into_iter().flatten().collect();
     series.sort_by_key(|(timestamp, _)| *timestamp);
     Ok(series)
+}
+
+/// Finds messages that match the condition in parallel.
+///
+/// # Arguments
+/// * `reader` - The bag reader to read messages from.
+/// * `topic` - The topic to find messages of.
+/// * `filter` - The condition to match.
+///
+/// # Returns
+/// Pairs of the timestamp and the offset of messages, in the order of time and then the offset.
+pub fn try_find_messages(
+    reader: &dyn BagReader,
+    topic: &str,
+    filter: &Filter,
+) -> RosPeekResult<Vec<(u64, usize)>> {
+    let topic_info = find_topic(reader, topic)?;
+    let schemas = SchemaSet::load(reader, &topic_info.type_name)?;
+    let matcher = filter.compile(&schemas)?;
+
+    let mut found = reader
+        .read_messages(topic)?
+        .par_iter()
+        .enumerate()
+        .map_init(
+            || CdrDecoder::from_schemas(&schemas),
+            |decoder, (offset, msg)| {
+                let message = decoder.reset(&msg.data).decode(schemas.root())?;
+                Ok(matcher
+                    .is_match(&message)
+                    .then_some((msg.timestamp, offset)))
+            },
+        )
+        .filter_map(Result::transpose)
+        .collect::<RosPeekResult<Vec<_>>>()?;
+    // messages are not always stored in the order of time
+    found.sort_unstable();
+    Ok(found)
 }
 
 fn find_topic(reader: &dyn BagReader, topic: &str) -> RosPeekResult<Topic> {

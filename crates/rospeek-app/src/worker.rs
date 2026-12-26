@@ -60,6 +60,12 @@ pub enum Event {
         key: SeriesKey,
         values: Result<Vec<(u64, f64)>, String>,
     },
+    /// Timestamps and offsets of messages that match the condition.
+    Found {
+        topic: String,
+        condition: String,
+        messages: Result<Vec<(u64, usize)>, String>,
+    },
     Timeline(Result<Timeline, String>),
 }
 
@@ -141,6 +147,20 @@ impl Worker {
             Event::Series {
                 key,
                 values: to_message(values),
+            }
+        });
+    }
+
+    /// Finds messages that match the condition in another thread.
+    pub fn find<B: Backend + 'static>(&self, topic: String, condition: String) {
+        self.spawn(move |bag| {
+            let messages = condition
+                .parse()
+                .and_then(|filter| B::open(bag)?.find(&topic, &filter));
+            Event::Found {
+                topic,
+                condition,
+                messages: to_message(messages),
             }
         });
     }

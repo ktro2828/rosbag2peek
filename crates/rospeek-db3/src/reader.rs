@@ -28,7 +28,7 @@ impl Db3Reader {
         let mut statement = self.connection.prepare(&format!(
             r#"SELECT t.name, {columns} FROM messages m
                     JOIN topics t ON t.id = m.topic_id
-                    ORDER BY m.timestamp ASC"#
+                    ORDER BY m.timestamp ASC, m.rowid ASC"#
         ))?;
         let mut rows = statement.query([])?;
 
@@ -214,7 +214,8 @@ impl BagReader for Db3Reader {
             params.push(SqlValue::from(end as i64));
         }
 
-        sql.push_str(" ORDER BY timestamp ASC");
+        // the order of the same timestamps must not depend on the query, since it is used for paging
+        sql.push_str(" ORDER BY timestamp ASC, rowid ASC");
 
         let mut has_limit = false;
         if let Some(limit) = limit {

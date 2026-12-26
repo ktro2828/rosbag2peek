@@ -7,6 +7,7 @@ use egui::{
 use rfd::FileDialog;
 use rospeek_app::{
     backend::Backend,
+    matches::Matches,
     selection::Selection,
     series::to_relative_sec,
     topics::TopicTree,
@@ -93,6 +94,7 @@ impl<B: Backend + 'static> App<B> {
                 query: String::new(),
                 follow: false,
                 can_follow: false,
+                condition: String::new(),
             },
             plot: PlotPanel::default(),
             timeline: TimelinePanel::default(),
@@ -122,6 +124,7 @@ impl<B: Backend + 'static> App<B> {
         self.plot = PlotPanel::default();
         self.timeline = TimelinePanel::default();
         self.view_options.follow = false;
+        self.view_options.condition.clear();
         self.notice = None;
     }
 
@@ -141,6 +144,10 @@ impl<B: Backend + 'static> App<B> {
     }
 
     fn select_topic(&mut self, index: usize) {
+        // keep the state such as the condition
+        if self.selection.as_ref().is_some_and(|it| it.index == index) {
+            return;
+        }
         if let (Some(bag), Some(worker)) = (&self.bag, &self.worker) {
             let mut selection = Selection::new(index, bag.topics[index].clone(), self.page_size);
             if self.view_options.follow
@@ -150,6 +157,7 @@ impl<B: Backend + 'static> App<B> {
             }
             worker.request(selection.request.clone());
             self.selection = Some(selection);
+            self.view_options.condition.clear();
         }
     }
 
@@ -174,12 +182,35 @@ impl<B: Backend + 'static> App<B> {
         let Some(selection) = &mut self.selection else {
             return;
         };
-        selection.current = self.timeline.playback.current_offset(&selection.topic.name);
+        selection.set_current(&self.timeline.playback);
         if self.view_options.follow
             && let Some(offset) = selection.offset_to_follow()
         {
             let limit = selection.request.limit;
             self.request_page(offset, limit);
+        }
+    }
+
+    /// Finds messages that match the condition, or clears the current one if it is empty.
+    fn find(&mut self, condition: String) {
+        let (Some(selection), Some(worker)) = (&mut self.selection, &self.worker) else {
+            return;
+        };
+        if condition.trim().is_empty() {
+            selection.matches = None;
+            return;
+        }
+        selection.matches = Some(Matches::new(condition.clone()));
+        worker.find::<B>(selection.topic.name.clone(), condition);
+    }
+
+    /// Jumps to the next or the previous match if it exists.
+    fn jump(&mut self, forward: bool) {
+        if let Some(selection) = &self.selection
+            && selection.jump_to_neighbor(&mut self.timeline.playback, forward)
+        {
+            self.view_options.follow = true;
+            self.follow_cursor();
         }
     }
 
@@ -254,6 +285,18 @@ impl<B: Backend + 'static> App<B> {
                         self.plot.set_values(&key, values, bag.stats.start_ns);
                     }
                 }
+                Event::Found {
+                    topic,
+                    condition,
+                    messages,
+                } => {
+                    if let Some(selection) = &mut self.selection {
+                        let playback = &mut self.timeline.playback;
+                        // the error is shown next to the condition
+                        let moved = selection.set_found(&topic, &condition, messages, playback);
+                        self.view_options.follow |= moved.unwrap_or(false);
+                    }
+                }
                 Event::Timeline(timeline) => self.timeline.playback.set_timeline(timeline),
                 Event::Exported(result) => self.finish_export(result),
             }
@@ -325,6 +368,11 @@ impl<B: Backend + 'static> App<B> {
 
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::O)) {
             self.open_dialog(ctx);
+        }
+
+        let (jumped, forward) = ctx.input(|i| (i.key_pressed(Key::F3), !i.modifiers.shift));
+        if jumped {
+            self.jump(forward);
         }
 
         if !ctx.wants_keyboard_input()
@@ -463,10 +511,14 @@ impl<B: Backend + 'static> App<B> {
 
     fn ui_center(&mut self, ui: &mut Ui) {
         if let Some(selection) = &mut self.selection {
-            match messages::show(ui, selection, &mut self.view_options) {
+            let playback = &self.timeline.playback;
+            let current = playback.current_message(&selection.topic.name);
+            match messages::show(ui, selection, &mut self.view_options, current) {
                 Some(Action::LoadPage { offset, limit }) => self.browse_page(offset, limit),
                 Some(Action::Export(format)) => self.export_dialog(format),
                 Some(Action::Plot(source)) => self.add_plot(source),
+                Some(Action::Find(condition)) => self.find(condition),
+                Some(Action::Jump(forward)) => self.jump(forward),
                 None => {}
             }
         } else if self.bag.is_some() {
