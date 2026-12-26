@@ -2,12 +2,16 @@ use chrono::DateTime;
 use std::{
     collections::HashMap,
     fmt::{Display, Formatter},
+    ops::ControlFlow,
     path::Path,
 };
 
 use crate::{
     MessageDefinition, MessageInfo, RawMessage, RosPeekResult, SchemaSet, Stamp, Topic, read_stamp,
 };
+
+/// Callback with the topic name, the timestamp and the data of a message.
+pub type MessageVisitor<'a> = dyn FnMut(&str, u64, &[u8]) -> ControlFlow<()> + 'a;
 
 pub trait BagReader: Send {
     /// Opens a bag file at the given path.
@@ -97,6 +101,35 @@ pub trait BagReader: Send {
                 Ok((topic.name, infos))
             })
             .collect()
+    }
+
+    /// Visits messages of some topics within optional bounds, without keeping them.
+    ///
+    /// # Arguments
+    /// * `topic_names` - The names of the topics to read messages from.
+    /// * `start_ns` - Optional start timestamp (inclusive).
+    /// * `end_ns` - Optional end timestamp (inclusive).
+    /// * `visit` - Called with the topic name, the timestamp and the data of each message, and stops
+    ///   reading by [`ControlFlow::Break`].
+    ///
+    /// # Returns
+    /// A result containing whether it was stopped or an error. By default, messages are in the order
+    /// of the topics. Readers that can read all topics at once visit them in the order of recording.
+    fn visit_messages(
+        &self,
+        topic_names: &[&str],
+        start_ns: Option<u64>,
+        end_ns: Option<u64>,
+        visit: &mut MessageVisitor,
+    ) -> RosPeekResult<ControlFlow<()>> {
+        for name in topic_names {
+            for message in self.read_messages_range(name, start_ns, end_ns, None, None)? {
+                if visit(name, message.timestamp, &message.data).is_break() {
+                    return Ok(ControlFlow::Break(()));
+                }
+            }
+        }
+        Ok(ControlFlow::Continue(()))
     }
 
     /// Reads messages from the bag file within optional bounds, with optional paging.

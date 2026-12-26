@@ -1,5 +1,6 @@
 mod check;
 mod command;
+mod search;
 mod topic;
 
 use anyhow::Context;
@@ -8,7 +9,7 @@ use rospeek_app::{
     backend::create_reader,
     health::{self, CheckOptions},
 };
-use rospeek_core::{BagReader, ExportFormat, Query, RosPeekResult, export_topic};
+use rospeek_core::{BagReader, ExportFormat, Query, RosPeekResult, SearchQuery, export_topic};
 use std::{
     cmp::Reverse,
     collections::BTreeMap,
@@ -20,6 +21,7 @@ use std::{
 use crate::{
     check::write_report,
     command::{Command, DumpFormat, SortOrder},
+    search::write_matches,
     topic::ensure_topic,
 };
 
@@ -163,6 +165,45 @@ fn run(command: Command) -> RosPeekResult<ExitCode> {
             )?;
             print(|out| writeln!(out, ">> Dumped messages: {count}"))?;
             print(|out| writeln!(out, "✨Success to save {format:?} to: {filename}"))?;
+        }
+        Command::Search {
+            bag,
+            text,
+            topic,
+            since,
+            until,
+            limit,
+        } => {
+            let reader = open_bag(&bag)?;
+            for name in &topic {
+                ensure_topic(reader.as_ref(), &bag, name)?;
+            }
+            let query = SearchQuery {
+                text,
+                topics: topic,
+                since,
+                until,
+            };
+            let mut result = Ok(Vec::new());
+            print(|out| {
+                let (written, skipped) = write_matches(out, reader.as_ref(), &query, limit);
+                result = skipped;
+                written
+            })?;
+            let skipped = result?;
+            for topic in &skipped {
+                // do not panic even if stderr is closed
+                let _ = writeln!(
+                    io::stderr(),
+                    "warning: {} was not fully searched: {}",
+                    topic.topic,
+                    topic.reason
+                );
+            }
+            // the result is incomplete for what the user asked for
+            if !query.topics.is_empty() && !skipped.is_empty() {
+                return Ok(ExitCode::FAILURE);
+            }
         }
         Command::Check {
             bag,

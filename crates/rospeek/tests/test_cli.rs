@@ -415,3 +415,98 @@ fn test_check_unreadable_delay() {
     let output = run(&args[..4], dir.path());
     assert_eq!(output.status.code(), Some(0));
 }
+
+/// Write a bag whose messages are pairs of the topic and the time. `/undefined` has no definition.
+fn write_logs(dir: &Path) -> String {
+    let path = dir.join("logs.mcap");
+    let mut writer = mcap::Writer::new(File::create(&path).unwrap()).unwrap();
+    let mut channels = BTreeMap::new();
+    for (topic, type_name, definition) in [
+        ("/a", "std_msgs/msg/String", "string data"),
+        ("/b", "std_msgs/msg/String", "string data"),
+        ("/number", "std_msgs/msg/UInt8", "uint8 data"),
+        ("/undefined", "foo_msgs/msg/Foo", ""),
+    ] {
+        let schema_id = writer
+            .add_schema(type_name, "ros2msg", definition.as_bytes())
+            .unwrap();
+        let channel_id = writer
+            .add_channel(schema_id, topic, "cdr", &BTreeMap::new())
+            .unwrap();
+        channels.insert(topic, channel_id);
+    }
+    for (topic, log_time, text) in [
+        ("/b", 1, "Motor\nstarted"),
+        ("/number", 2, "motor"),
+        ("/undefined", 2, "motor"),
+        ("/a", 3, "motor"),
+        ("/a", 4, "battery"),
+        ("/b", 5, "motor stopped"),
+    ] {
+        let header = MessageHeader {
+            channel_id: channels[topic],
+            sequence: 0,
+            log_time,
+            publish_time: log_time,
+        };
+        let size = (text.len() as u32 + 1).to_le_bytes();
+        let data = [&[0, 1, 0, 0], &size[..], text.as_bytes(), &[0]].concat();
+        writer.write_to_known_channel(&header, &data).unwrap();
+    }
+    writer.finish().unwrap();
+    path.to_str().unwrap().to_string()
+}
+
+#[test]
+fn test_search() {
+    let dir = tempfile::tempdir().unwrap();
+    let bag = write_logs(dir.path());
+    let search = |args: &[&str]| {
+        let output = run(&[&["search", &bag], args].concat(), dir.path());
+        (
+            output.status.code().unwrap(),
+            String::from_utf8(output.stdout).unwrap(),
+            String::from_utf8(output.stderr).unwrap(),
+        )
+    };
+
+    // in the order of time, not of topics
+    let (code, stdout, stderr) = search(&["motor"]);
+    assert_eq!(
+        stdout,
+        "1 /b data: Motor\\nstarted\n3 /a data: motor\n5 /b data: motor stopped\n"
+    );
+    // topics that cannot be searched are not ignored silently
+    assert_eq!(code, 0);
+    assert!(
+        stderr.starts_with("warning: /undefined was not fully searched: No definition"),
+        "{stderr}"
+    );
+    assert_eq!(stderr.lines().count(), 1, "{stderr}");
+    assert_eq!(search(&["motor", "-t", "/undefined"]).0, 1);
+
+    let clean = |args: &[&str]| {
+        let (code, stdout, stderr) = search(args);
+        assert_eq!((code, stderr.as_str()), (0, ""));
+        stdout
+    };
+    assert_eq!(clean(&["motor", "-t", "/a"]), "3 /a data: motor\n");
+    assert_eq!(
+        clean(&[
+            "motor", "-t", "/a", "-t", "/b", "--since", "3", "--until", "4"
+        ]),
+        "3 /a data: motor\n"
+    );
+    assert_eq!(
+        clean(&["motor", "-t", "/b", "--limit", "1"])
+            .lines()
+            .count(),
+        1
+    );
+    assert_eq!(clean(&["motor", "-t", "/b", "--limit", "0"]), "");
+    assert_eq!(clean(&["nothing", "-t", "/a"]), "");
+
+    let (code, _, stderr) = search(&["motor", "-t", "/c"]);
+    assert_eq!(code, 1);
+    assert!(stderr.contains("topic not found: /c"), "{stderr}");
+}

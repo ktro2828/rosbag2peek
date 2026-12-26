@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use std::path::Path;
+use std::{ops::ControlFlow, path::Path};
 
 use rospeek_core::{BagReader, DefinitionEncoding, MessageInfo, Stamp};
 use rospeek_db3::Db3Reader;
@@ -167,4 +167,67 @@ fn test_read_stamps() {
 
     let infos = reader.read_message_infos(false).unwrap();
     assert!(infos.values().flatten().all(|it| it.stamp == Stamp::None));
+}
+
+/// Visits messages up to the limit, and returns pairs of the topic and the time.
+fn visit(
+    reader: &dyn BagReader,
+    topics: &[&str],
+    since: Option<u64>,
+    until: Option<u64>,
+    limit: usize,
+) -> Vec<(String, u64)> {
+    let mut visited = Vec::new();
+    let flow = reader
+        .visit_messages(topics, since, until, &mut |topic, time, _| {
+            visited.push((topic.to_string(), time));
+            if visited.len() == limit {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            }
+        })
+        .unwrap();
+    assert_eq!(flow.is_break(), visited.len() == limit);
+    visited
+}
+
+#[test]
+fn test_visit_messages() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("test.db3");
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute_batch(
+            r#"
+            CREATE TABLE topics(id INTEGER PRIMARY KEY, name TEXT, type TEXT,
+                serialization_format TEXT, offered_qos_profiles TEXT);
+            CREATE TABLE messages(id INTEGER PRIMARY KEY, topic_id INTEGER, timestamp INTEGER,
+                data BLOB);
+            INSERT INTO topics VALUES (1, '/a', 'foo_msgs/msg/Foo', 'cdr', ''),
+                (2, '/b', 'foo_msgs/msg/Foo', 'cdr', '');
+            INSERT INTO messages VALUES (1, 1, 20, x'00'), (2, 2, 10, x'00'), (3, 1, 10, x'00'),
+                (4, 1, 30, x'00');
+            "#,
+        )
+        .unwrap();
+    let reader = Db3Reader::open(&path).unwrap();
+
+    // in the order of time over topics, and of recording for the same time
+    let visited = visit(&reader, &["/a", "/b"], None, None, 9);
+    assert_eq!(
+        visited,
+        [
+            ("/b".to_string(), 10),
+            ("/a".to_string(), 10),
+            ("/a".to_string(), 20),
+            ("/a".to_string(), 30)
+        ]
+    );
+    let visited = visit(&reader, &["/a"], Some(10), Some(20), 9);
+    assert_eq!(visited, [("/a".to_string(), 10), ("/a".to_string(), 20)]);
+    // the time can be out of the range of SQLite
+    assert!(visit(&reader, &["/a"], Some(u64::MAX), None, 9).is_empty());
+    assert_eq!(visit(&reader, &["/a"], None, Some(u64::MAX), 9).len(), 3);
+    assert_eq!(visit(&reader, &["/a"], None, None, 1).len(), 1);
 }

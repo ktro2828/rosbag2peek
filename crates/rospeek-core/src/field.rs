@@ -26,7 +26,7 @@ use crate::{FieldType, RosPeekResult, SchemaSet};
 pub struct FieldPath(Vec<Segment>);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Segment {
+pub(crate) enum Segment {
     Name(String),
     Index(usize),
 }
@@ -74,6 +74,10 @@ impl fmt::Display for FieldPath {
 }
 
 impl FieldPath {
+    pub(crate) fn from_segments(segments: Vec<Segment>) -> Self {
+        Self(segments)
+    }
+
     /// Returns an error if messages of the schema never have the field.
     pub fn validate(&self, schemas: &SchemaSet) -> RosPeekResult<()> {
         self.resolve(schemas).map(|_| ())

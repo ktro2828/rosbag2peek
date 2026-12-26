@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use clap::{Subcommand, ValueEnum};
 use rospeek_app::health::ExpectedRate;
-use rospeek_core::{FieldPath, Filter};
+use rospeek_core::{FieldPath, Filter, SearchText};
 
 use crate::check::{parse_expected_rate, parse_positive};
 
@@ -105,6 +105,39 @@ pub(crate) enum Command {
 
         #[arg(long, help = "Number of messages to skip after filtering")]
         offset: Option<usize>,
+    },
+
+    /// Search string fields of all topics for a text
+    ///
+    /// Each line has the time when the message was recorded in nanoseconds, the topic, and the field with its value.
+    Search {
+        #[arg(
+            value_name = "BAG",
+            help = "Path to the bag directory or [.db3, .mcap] file"
+        )]
+        bag: PathBuf,
+
+        #[arg(
+            value_name = "TEXT",
+            help = "Text to search for, which ignores the case of ASCII letters"
+        )]
+        text: SearchText,
+
+        #[arg(
+            short,
+            long,
+            help = "Topic to search, which can be repeated [default: all topics]"
+        )]
+        topic: Vec<String>,
+
+        #[arg(long, help = "Timestamp in nanoseconds since which to search messages")]
+        since: Option<u64>,
+
+        #[arg(long, help = "Timestamp in nanoseconds until which to search messages")]
+        until: Option<u64>,
+
+        #[arg(long, help = "Maximum number of matches to show")]
+        limit: Option<usize>,
     },
 
     /// Check the rate and size of topics, and find gaps

@@ -1,9 +1,14 @@
-use std::{cell::RefCell, collections::HashMap, path::Path};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+    ops::ControlFlow,
+    path::Path,
+};
 
 use anyhow::anyhow;
 use rospeek_core::{
-    BagReader, DefinitionEncoding, MessageDefinition, MessageInfo, RawMessage, RosPeekResult,
-    StampReader, Topic, ns_to_iso,
+    BagReader, DefinitionEncoding, MessageDefinition, MessageInfo, MessageVisitor, RawMessage,
+    RosPeekResult, StampReader, Topic, ns_to_iso,
     reader::{BagStats, StorageType},
     size_gb, to_duration_sec,
 };
@@ -183,6 +188,38 @@ impl BagReader for Db3Reader {
                 stamp: stamps.read(topic, || read_head(row.get(3)?))?,
             })
         })
+    }
+
+    fn visit_messages(
+        &self,
+        topic_names: &[&str],
+        start_ns: Option<u64>,
+        end_ns: Option<u64>,
+        visit: &mut MessageVisitor,
+    ) -> RosPeekResult<ControlFlow<()>> {
+        let mut statement = self.connection.prepare(
+            r#"SELECT t.name, m.timestamp, m.data FROM messages m
+                    JOIN topics t ON t.id = m.topic_id
+                    WHERE m.timestamp BETWEEN ?1 AND ?2
+                    ORDER BY m.timestamp ASC, m.rowid ASC"#,
+        )?;
+        // timestamps are signed in SQLite
+        let to_signed = |time: u64| i64::try_from(time).unwrap_or(i64::MAX);
+        let mut rows = statement.query([
+            start_ns.map_or(i64::MIN, to_signed),
+            end_ns.map_or(i64::MAX, to_signed),
+        ])?;
+        let topic_names: HashSet<_> = topic_names.iter().copied().collect();
+        while let Some(row) = rows.next()? {
+            let topic = row.get_ref(0)?.as_str()?;
+            // the data is not read until it is necessary
+            if topic_names.contains(topic)
+                && visit(topic, row.get(1)?, row.get_ref(2)?.as_blob()?).is_break()
+            {
+                return Ok(ControlFlow::Break(()));
+            }
+        }
+        Ok(ControlFlow::Continue(()))
     }
 
     fn read_messages_range(

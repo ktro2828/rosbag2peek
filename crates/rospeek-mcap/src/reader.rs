@@ -1,7 +1,8 @@
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     convert::Infallible,
     fs::File,
+    ops::ControlFlow,
     path::Path,
     sync::Arc,
 };
@@ -9,8 +10,9 @@ use std::{
 use mcap::{Channel, Message, MessageStream, Summary};
 use memmap2::Mmap;
 use rospeek_core::{
-    BagReader, BagStats, DefinitionEncoding, MessageDefinition, MessageInfo, RawMessage,
-    RosPeekResult, StampReader, StorageType, Topic, ns_to_iso, size_gb, to_duration_sec,
+    BagReader, BagStats, DefinitionEncoding, MessageDefinition, MessageInfo, MessageVisitor,
+    RawMessage, RosPeekResult, StampReader, StorageType, Topic, ns_to_iso, size_gb,
+    to_duration_sec,
 };
 
 pub struct McapReader {
@@ -115,6 +117,31 @@ impl BagReader for McapReader {
                 stamp,
             }
         })
+    }
+
+    fn visit_messages(
+        &self,
+        topic_names: &[&str],
+        start_ns: Option<u64>,
+        end_ns: Option<u64>,
+        visit: &mut MessageVisitor,
+    ) -> RosPeekResult<ControlFlow<()>> {
+        if topic_names.is_empty() {
+            return Ok(ControlFlow::Continue(()));
+        }
+        let topic_names: HashSet<_> = topic_names.iter().copied().collect();
+        let range = start_ns.unwrap_or(0)..=end_ns.unwrap_or(u64::MAX);
+        for message in self.as_stream()? {
+            let message = message?;
+            let topic = message.channel.topic.as_str();
+            if range.contains(&message.log_time)
+                && topic_names.contains(topic)
+                && visit(topic, message.log_time, &message.data).is_break()
+            {
+                return Ok(ControlFlow::Break(()));
+            }
+        }
+        Ok(ControlFlow::Continue(()))
     }
 
     fn read_messages_range(
