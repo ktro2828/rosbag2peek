@@ -122,6 +122,7 @@ fn run(command: Command) -> RosPeekResult<ExitCode> {
             topic,
             format,
             fields,
+            log_time,
             filters,
             since,
             until,
@@ -145,6 +146,7 @@ fn run(command: Command) -> RosPeekResult<ExitCode> {
             };
             let query = Query {
                 fields,
+                log_time,
                 filters,
                 since,
                 until,
