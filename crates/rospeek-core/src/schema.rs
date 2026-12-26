@@ -1,11 +1,19 @@
 use std::{collections::HashMap, sync::Arc};
 
-use anyhow::{Context, bail};
+use anyhow::{Context, bail, ensure};
 
 use crate::{
     BagReader, DefinitionEncoding, MessageDefinition, RosPeekResult,
-    definition::{is_primitive, normalize_type_name, parse_ros2idl, parse_ros2msg},
+    definition::{MAX_DEPTH, is_primitive, normalize_type_name, parse_ros2idl, parse_ros2msg},
 };
+
+/// Returns `true` if the decoder handles the type without its schema.
+fn is_builtin(type_name: &str) -> bool {
+    matches!(
+        type_name,
+        "builtin_interfaces/msg/Time" | "builtin_interfaces/msg/Duration"
+    )
+}
 
 #[derive(Debug, Clone)]
 pub struct MessageSchema {
@@ -92,14 +100,21 @@ impl SchemaSet {
             .collect();
 
         for schema in schemas.values() {
+            // every value needs at least one byte, otherwise broken lengths of arrays exhaust memory
+            ensure!(
+                !schema.fields.is_empty(),
+                "{} has no fields",
+                schema.type_name
+            );
             for field in &schema.fields {
-                let name = field.type_name();
-                // the decoder handles these types without their schemas
-                let is_builtin = matches!(
-                    name,
-                    "builtin_interfaces/msg/Time" | "builtin_interfaces/msg/Duration"
+                ensure!(
+                    !matches!(field.field_type, FieldType::Array(_, 0)),
+                    "Length of {} in {} must not be 0",
+                    field.name,
+                    schema.type_name
                 );
-                if !is_primitive(name) && !is_builtin && !schemas.contains_key(name) {
+                let name = field.type_name();
+                if !is_primitive(name) && !is_builtin(name) && !schemas.contains_key(name) {
                     bail!(
                         "Definition of {name} used in {} is missing",
                         schema.type_name
@@ -112,6 +127,7 @@ impl SchemaSet {
             .get(&normalize_type_name(type_name)?)
             .with_context(|| format!("Definition of {type_name} is missing"))?
             .clone();
+        measure_depth(&root, &schemas, &mut Vec::new(), &mut HashMap::new())?;
         Ok(Self { root, schemas })
     }
 
@@ -153,5 +169,164 @@ impl SchemaSet {
 
     pub(crate) fn schemas(&self) -> &HashMap<String, Arc<MessageSchema>> {
         &self.schemas
+    }
+}
+
+/// Returns the depth of nested types from the schema, or an error if they are recursive or too deep.
+///
+/// # Arguments
+/// * `parents` - Names of the types from the root to the parent of the schema.
+/// * `depths` - Depths of the types already measured, so that shared types are visited only once.
+fn measure_depth<'a>(
+    schema: &'a MessageSchema,
+    schemas: &'a HashMap<String, Arc<MessageSchema>>,
+    parents: &mut Vec<&'a str>,
+    depths: &mut HashMap<&'a str, usize>,
+) -> RosPeekResult<usize> {
+    let name = schema.type_name.as_str();
+    if let Some(start) = parents.iter().position(|parent| *parent == name) {
+        bail!(
+            "Recursive types are not supported: {} -> {name}",
+            parents[start..].join(" -> ")
+        );
+    }
+
+    let depth = match depths.get(name) {
+        Some(depth) => *depth,
+        None => {
+            // checked before going deeper, because this function is also recursive
+            ensure_depth(parents.len() + 1)?;
+            parents.push(name);
+            let mut depth = 1;
+            for field in &schema.fields {
+                let type_name = field.type_name();
+                if is_builtin(type_name) {
+                    continue;
+                }
+                if let Some(nested) = schemas.get(type_name) {
+                    depth = depth.max(1 + measure_depth(nested, schemas, parents, depths)?);
+                }
+            }
+            parents.pop();
+            depths.insert(name, depth);
+            depth
+        }
+    };
+    ensure_depth(parents.len() + depth)?;
+    Ok(depth)
+}
+
+fn ensure_depth(depth: usize) -> RosPeekResult<()> {
+    ensure!(
+        depth <= MAX_DEPTH,
+        "Types nested deeper than {MAX_DEPTH} levels are not supported"
+    );
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Parses types of `foo_msgs`, the first of which is the root.
+    fn parse<T: AsRef<str>>(types: &[(T, T)]) -> RosPeekResult<SchemaSet> {
+        let separator = "=".repeat(80);
+        let mut text = types[0].1.as_ref().to_string();
+        for (name, fields) in &types[1..] {
+            let (name, fields) = (name.as_ref(), fields.as_ref());
+            text += &format!("\n{separator}\nMSG: foo_msgs/{name}\n{fields}");
+        }
+        SchemaSet::from_definition(&MessageDefinition {
+            type_name: format!("foo_msgs/msg/{}", types[0].0.as_ref()),
+            encoding: DefinitionEncoding::Ros2Msg,
+            text,
+        })
+    }
+
+    fn parse_idl(text: String) -> RosPeekResult<SchemaSet> {
+        SchemaSet::from_definition(&MessageDefinition {
+            type_name: "foo_msgs/msg/Foo".to_string(),
+            encoding: DefinitionEncoding::Ros2Idl,
+            text,
+        })
+    }
+
+    fn error(result: RosPeekResult<SchemaSet>) -> String {
+        format!("{:#}", result.unwrap_err())
+    }
+
+    /// Creates types from `T0`, each of which has two fields of the next one.
+    fn chain(length: usize) -> Vec<(String, String)> {
+        let fields = |i| match i + 1 == length {
+            true => "uint8 x".to_string(),
+            false => format!("T{0} a\nT{0} b", i + 1),
+        };
+        (0..length).map(|i| (format!("T{i}"), fields(i))).collect()
+    }
+
+    #[test]
+    fn test_recursive_types() {
+        for field in ["Foo child", "Foo[2] child", "Foo[] child"] {
+            assert_eq!(
+                error(parse(&[("Foo", field)])),
+                "Recursive types are not supported: foo_msgs/msg/Foo -> foo_msgs/msg/Foo"
+            );
+        }
+        // the root is not a part of the cycle
+        assert_eq!(
+            error(parse(&[
+                ("Foo", "A a"),
+                ("A", "uint8 x\nB b"),
+                ("B", "A[] a")
+            ])),
+            "Recursive types are not supported: foo_msgs/msg/A -> foo_msgs/msg/B -> foo_msgs/msg/A"
+        );
+
+        let idl = "module foo_msgs { module msg { struct Foo { sequence<Foo> child; }; }; };";
+        assert!(error(parse_idl(idl.to_string())).contains("Recursive types"));
+    }
+
+    #[test]
+    fn test_shared_types() {
+        // used many times, but not recursive
+        parse(&[
+            ("Foo", "A a\nB b\nB[] c"),
+            ("A", "B b\nB c"),
+            ("B", "uint8 x"),
+        ])
+        .unwrap();
+    }
+
+    #[test]
+    fn test_depth() {
+        // the number of paths doubles at every level, so that types must be visited only once
+        parse(&chain(MAX_DEPTH)).unwrap();
+        for length in [MAX_DEPTH + 1, 100_000] {
+            assert!(error(parse(&chain(length))).contains("deeper than 64"));
+        }
+
+        // too deep only through the second field, whose type is already measured
+        let mut types = chain(MAX_DEPTH - 1);
+        types.insert(0, ("Foo".to_string(), "T0 a\nA b".to_string()));
+        parse(&[&types[..], &[("A".to_string(), "uint8 x".to_string())]].concat()).unwrap();
+        types.push(("A".to_string(), "T0 x".to_string()));
+        assert!(error(parse(&types)).contains("deeper than 64"));
+    }
+
+    #[test]
+    fn test_nested_idl() {
+        let modules = "module a { ".repeat(100_000);
+        assert!(error(parse_idl(modules)).contains("deeper than 64"));
+        let sequences = format!("struct Foo {{ {}", "sequence<".repeat(100_000));
+        assert!(error(parse_idl(sequences)).contains("Nested sequence"));
+    }
+
+    #[test]
+    fn test_types_without_data() {
+        assert!(error(parse(&[("Foo", "uint8[0] x")])).contains("must not be 0"));
+        let idl = "module foo_msgs { module msg { struct Foo { }; }; };";
+        assert!(error(parse_idl(idl.to_string())).contains("has no fields"));
+        // `.msg` without fields is valid
+        parse(&[("Foo", "")]).unwrap();
     }
 }

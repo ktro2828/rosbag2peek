@@ -14,6 +14,10 @@ const SEPARATOR_WIDTH: usize = 80;
 /// Placeholder member of structures without fields, which occupies one byte in CDR.
 const EMPTY_STRUCT_MEMBER: &str = "structure_needs_at_least_one_member";
 
+/// Maximum depth of nested types and modules, which prevents a stack overflow. Types in practice
+/// have less than 10 levels.
+pub(crate) const MAX_DEPTH: usize = 64;
+
 fn is_separator(line: &str) -> bool {
     let line = line.trim_end();
     line.len() == SEPARATOR_WIDTH && line.bytes().all(|b| b == b'=')
@@ -295,6 +299,10 @@ impl IdlParser {
         self.skip_annotations()?;
         match self.next()?.as_str() {
             "module" => {
+                ensure!(
+                    self.modules.len() < MAX_DEPTH,
+                    "Modules nested deeper than {MAX_DEPTH} levels are not supported"
+                );
                 let name = self.next()?;
                 self.modules.push(name);
                 self.expect("{")?;
@@ -385,6 +393,10 @@ impl IdlParser {
         let type_name = match token.as_str() {
             "sequence" => {
                 self.expect("<")?;
+                // checked before parsing the element, because it can be nested any number of times
+                if self.peek() == Some("sequence") {
+                    bail!("Nested sequence in IDL is not supported");
+                }
                 let FieldType::Object(type_name) = self.parse_type()? else {
                     bail!("Nested sequence in IDL is not supported");
                 };
