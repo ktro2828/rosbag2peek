@@ -42,8 +42,11 @@ rospeek dump <BAG> -t /diagnostics --where "status.level >= 1" --where "status.n
 You can also choose them by the [time](../reference/fields-conditions-time.md#time) or the number:
 
 ```bash
-# Between two timestamps in nanoseconds
-rospeek dump <BAG> -t /odom --since 1767258020000000000 --until 1767258030000000000
+# Between two times
+rospeek dump <BAG> -t /odom --since 2026-01-01T09:00:20Z --until 2026-01-01T09:00:30Z
+
+# From 20 to 30 seconds after the start of the bag
+rospeek dump <BAG> -t /odom --since +20s --until +30s
 
 # Skip 200 messages and write the next 100
 rospeek dump <BAG> -t /odom --offset 200 --limit 100

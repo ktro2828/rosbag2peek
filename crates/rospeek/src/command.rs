@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use clap::{Subcommand, ValueEnum};
 use rospeek_app::health::ExpectedRate;
-use rospeek_core::{FieldPath, Filter, SearchText};
+use rospeek_core::{BagTime, FieldPath, Filter, SearchText};
 
 use crate::check::{parse_expected_rate, parse_positive};
 
@@ -94,11 +94,19 @@ pub(crate) enum Command {
         )]
         filters: Vec<Filter>,
 
-        #[arg(long, help = "Timestamp in nanoseconds since which to read messages")]
-        since: Option<u64>,
+        #[arg(
+            long,
+            value_name = "TIME",
+            help = "Time since which to read messages (e.g. 2026-01-01T09:00:20Z or +10s from the start)"
+        )]
+        since: Option<BagTime>,
 
-        #[arg(long, help = "Timestamp in nanoseconds until which to read messages")]
-        until: Option<u64>,
+        #[arg(
+            long,
+            value_name = "TIME",
+            help = "Time until which to read messages (e.g. 2026-01-01T09:00:20Z or +10s from the start)"
+        )]
+        until: Option<BagTime>,
 
         #[arg(long, help = "Maximum number of messages to dump")]
         limit: Option<usize>,
@@ -130,11 +138,19 @@ pub(crate) enum Command {
         )]
         topic: Vec<String>,
 
-        #[arg(long, help = "Timestamp in nanoseconds since which to search messages")]
-        since: Option<u64>,
+        #[arg(
+            long,
+            value_name = "TIME",
+            help = "Time since which to search messages (e.g. 2026-01-01T09:00:20Z or +10s from the start)"
+        )]
+        since: Option<BagTime>,
 
-        #[arg(long, help = "Timestamp in nanoseconds until which to search messages")]
-        until: Option<u64>,
+        #[arg(
+            long,
+            value_name = "TIME",
+            help = "Time until which to search messages (e.g. 2026-01-01T09:00:20Z or +10s from the start)"
+        )]
+        until: Option<BagTime>,
 
         #[arg(long, help = "Maximum number of matches to show")]
         limit: Option<usize>,
