@@ -3617,7 +3617,7 @@ dependencies = [
 
 [[package]]
 name = "rospeek"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -3632,7 +3632,7 @@ dependencies = [
 
 [[package]]
 name = "rospeek-app"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "crossbeam-channel",
@@ -3647,7 +3647,7 @@ dependencies = [
 
 [[package]]
 name = "rospeek-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -3660,7 +3660,7 @@ dependencies = [
 
 [[package]]
 name = "rospeek-db3"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "rospeek-core",
@@ -3670,7 +3670,7 @@ dependencies = [
 
 [[package]]
 name = "rospeek-gui"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "eframe",
@@ -3686,7 +3686,7 @@ dependencies = [
 
 [[package]]
 name = "rospeek-mcap"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "mcap",
@@ -3697,7 +3697,7 @@ dependencies = [
 
 [[package]]
 name = "rospeek-tui"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "crossterm",
