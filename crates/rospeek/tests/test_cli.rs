@@ -97,6 +97,8 @@ fn test_show_with_closed_stdout() {
     let bag = write_bag(dir.path());
     let args = ["show", &bag, "--topic", TOPIC];
     assert_quiet_success(&run_with_closed_stdout(&args, dir.path()));
+    let args = [&args[..], &["--where", "data == hi"]].concat();
+    assert_quiet_success(&run_with_closed_stdout(&args, dir.path()));
 }
 
 #[test]
@@ -252,6 +254,74 @@ fn test_dump_output() {
         assert_eq!(dump(&["-o", path]), (1, String::new(), error));
     }
     assert_eq!(fs::read(dir.path().join("test.mcap")).unwrap(), bag);
+}
+
+#[test]
+fn test_show() {
+    let dir = tempfile::tempdir().unwrap();
+    write_logs(dir.path());
+    let show = |args: &[&str]| {
+        let output = run(&[&["show", "logs.mcap", "-t"], args].concat(), dir.path());
+        (
+            output.status.code().unwrap(),
+            String::from_utf8(output.stdout).unwrap(),
+            String::from_utf8(output.stderr).unwrap(),
+        )
+    };
+    let clean = |args: &[&str]| {
+        let (code, stdout, stderr) = show(args);
+        assert_eq!((code, stderr.as_str()), (0, ""));
+        stdout
+    };
+
+    let first = "[0] 1970-01-01 00:00:00.000000001 UTC, 22 bytes\n";
+    let second = "[1] 1970-01-01 00:00:00.000000005 UTC, 22 bytes\n";
+    let (motor, stopped) = (
+        "data: \"Motor\\nstarted\"\n\n",
+        "data: \"motor stopped\"\n\n",
+    );
+    assert_eq!(clean(&["/b"]), [first, motor, second, stopped].concat());
+    assert_eq!(clean(&["/b", "--brief"]), [first, second].concat());
+    assert_eq!(clean(&["/b", "--count", "1"]), [first, motor].concat());
+    assert_eq!(clean(&["/b", "--limit", "0"]), "");
+    // the index can be passed to `--offset`
+    assert_eq!(clean(&["/b", "--offset", "1"]), [second, stopped].concat());
+    assert_eq!(clean(&["/b", "--offset", "2"]), "");
+    assert_eq!(
+        clean(&["/b", "--until", "+1ns", "--fields", "data"]),
+        [first, motor].concat()
+    );
+
+    // messages are counted after filtering
+    let matched = second.replace("[1]", "[0]");
+    let condition = ["/b", "--where", "data == 'motor stopped'"];
+    assert_eq!(clean(&condition), [&matched, stopped].concat());
+    assert_eq!(clean(&[&condition[..], &["--brief"]].concat()), matched);
+    assert_eq!(clean(&[&condition[..], &["--offset", "1"]].concat()), "");
+
+    // the time and size are still available without the definition
+    let undefined = "[0] 1970-01-01 00:00:00.000000002 UTC, 14 bytes\n";
+    let (code, stdout, stderr) = show(&["/undefined"]);
+    assert_eq!((code, stdout.as_str()), (0, undefined));
+    assert!(
+        stderr.starts_with("warning: /undefined cannot be decoded: "),
+        "{stderr}"
+    );
+    assert_eq!(clean(&["/undefined", "--brief"]), undefined);
+    for args in [
+        ["/undefined", "--fields", "a"],
+        ["/undefined", "--where", "a == 1"],
+    ] {
+        let (code, stdout, stderr) = show(&args);
+        assert_eq!((code, stdout.as_str()), (1, ""));
+        assert!(stderr.starts_with("error: No definition"), "{stderr}");
+    }
+    let (code, _, stderr) = show(&["/b", "--fields", "foo"]);
+    assert_eq!(code, 1);
+    assert!(
+        stderr.starts_with("error: Field not found: foo"),
+        "{stderr}"
+    );
 }
 
 #[test]

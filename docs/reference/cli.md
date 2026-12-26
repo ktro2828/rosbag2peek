@@ -5,7 +5,7 @@
 | Command             | Description                                      |
 | ------------------- | ------------------------------------------------ |
 | [`info`](#info)     | Show the overview of a bag and list topics       |
-| [`show`](#show)     | List the timestamp and size of messages          |
+| [`show`](#show)     | Show the time, size and content of messages      |
 | [`dump`](#dump)     | Decode messages and dump them into JSON or CSV   |
 | [`search`](#search) | Search string fields of all topics for a text    |
 | [`check`](#check)   | Check the rate and size of topics, and find gaps |
@@ -32,11 +32,16 @@ See [Inspect a bag](../guide/inspect.md).
 rospeek show [OPTIONS] --topic <TOPIC> <BAG>
 ```
 
-| Option                | Description                | Default      |
-| --------------------- | -------------------------- | ------------ |
-| `-t, --topic <TOPIC>` | Topic to show              | Required     |
-| `-c, --count <COUNT>` | Number of messages to show | All messages |
-| `--offset <OFFSET>`   | Number of messages to skip | 0            |
+| Option                | Description                                                         | Default      |
+| --------------------- | ------------------------------------------------------------------- | ------------ |
+| `-t, --topic <TOPIC>` | Topic to show                                                       | Required     |
+| `--fields <FIELDS>`   | Fields to show, separated by commas                                 | All fields   |
+| `--where <CONDITION>` | Show only messages that match, which can be repeated to match all   | All messages |
+| `--since <TIME>`      | [Time](fields-conditions-time.md#time) since which to show messages | Start        |
+| `--until <TIME>`      | [Time](fields-conditions-time.md#time) until which to show messages | End          |
+| `-c, --count <COUNT>` | Maximum number of messages to show, also as `--limit`               | No limit     |
+| `--offset <OFFSET>`   | Number of messages to skip after filtering                          | 0            |
+| `--brief`             | Show only the time and size without the content                     | Not brief    |
 
 See [Inspect a bag](../guide/inspect.md#messages-of-a-topic).
 

@@ -59,7 +59,7 @@ pub(crate) enum Command {
         json: bool,
     },
 
-    /// Show the first N messages of a topic
+    /// Show the time, size and content of messages of a topic
     Show {
         #[arg(
             value_name = "BAG",
@@ -70,11 +70,52 @@ pub(crate) enum Command {
         #[arg(short, long, help = "Topic name to read messages (e.g. /tf)")]
         topic: String,
 
-        #[arg(short, long, help = "Number of messages to show")]
+        #[arg(
+            long,
+            value_name = "FIELDS",
+            value_delimiter = ',',
+            help = "Fields to show, separated by commas (e.g. header.stamp,status[0].level) [default: all fields]"
+        )]
+        fields: Vec<FieldPath>,
+
+        #[arg(
+            long = "where",
+            value_name = "CONDITION",
+            help = "Show only messages that match (e.g. \"status.level >= 1\"), which can be repeated to match all"
+        )]
+        filters: Vec<Filter>,
+
+        #[arg(
+            long,
+            value_name = "TIME",
+            help = "Time since which to show messages (e.g. 2026-01-01T09:00:20Z or +10s from the start)"
+        )]
+        since: Option<BagTime>,
+
+        #[arg(
+            long,
+            value_name = "TIME",
+            help = "Time until which to show messages (e.g. 2026-01-01T09:00:20Z or +10s from the start)"
+        )]
+        until: Option<BagTime>,
+
+        #[arg(
+            short,
+            long,
+            visible_alias = "limit",
+            help = "Maximum number of messages to show"
+        )]
         count: Option<usize>,
 
         #[arg(long, help = "Number of messages to skip after filtering")]
         offset: Option<usize>,
+
+        #[arg(
+            long,
+            conflicts_with = "fields",
+            help = "Show only the time and size without the content"
+        )]
+        brief: bool,
     },
 
     /// Decode CDR-encoded messages and dump them in the specified format

@@ -51,6 +51,9 @@ cargo install rospeek --no-default-features
 # Show the overview and topics
 rospeek info <BAG>
 
+# Show the content of the first message
+rospeek show <BAG> -t /odom --count 1
+
 # Export messages as CSV, only the fields and messages you need
 rospeek dump <BAG> -t /diagnostics -f csv --fields status.name,status.level --where "status.level >= 1"
 

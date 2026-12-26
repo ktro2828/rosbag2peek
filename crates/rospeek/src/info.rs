@@ -4,7 +4,7 @@ use std::{
 };
 
 use rospeek_app::{
-    format::{format_bytes, format_count, format_duration, format_storage},
+    format::{format_bytes, format_count, format_duration, format_exact_time, format_storage},
     topics::matches_filter,
 };
 use rospeek_core::{BagReader, RosPeekResult, StorageType, Topic, ns_to_iso};
@@ -95,11 +95,7 @@ impl Info {
     }
 
     pub(crate) fn write_text(&self, out: &mut dyn Write) -> io::Result<()> {
-        // not rounded, so that no messages are lost if the end is passed to `--until`
-        let time = |ns: Option<u64>| match ns {
-            Some(ns) => format!("{}.{:09} UTC", ns_to_iso(ns), ns % 1_000_000_000),
-            None => "-".to_string(),
-        };
+        let time = |ns: Option<u64>| ns.map_or("-".to_string(), format_exact_time);
         let topics = match (self.topics.len(), self.topic_count) {
             (listed, all) if listed == all => all.to_string(),
             (listed, all) => format!("{listed} of {all}"),
