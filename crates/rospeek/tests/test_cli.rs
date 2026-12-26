@@ -510,6 +510,40 @@ Topic      Count  Rate [Hz]  Jitter [ms]  Max gap [s]        Size   Share     Ba
 }
 
 #[test]
+fn test_check_colors() {
+    let dir = tempfile::tempdir().unwrap();
+    write_bag_with_gap(dir.path());
+    let check = |envs: &[(&str, &str)]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_rospeek"))
+            .args(["check", "gap.mcap"])
+            .current_dir(dir.path())
+            .env_remove("NO_COLOR")
+            .env_remove("CLICOLOR_FORCE")
+            .envs(envs.iter().copied())
+            .output()
+            .unwrap();
+        String::from_utf8(output.stdout).unwrap()
+    };
+
+    let plain = check(&[]);
+    assert!(!plain.contains('\x1b'), "{plain:?}");
+
+    let colored = check(&[("CLICOLOR_FORCE", "1")]);
+    let red = |text: &str| format!("\x1b[1m\x1b[31m{text}\x1b[0m");
+    for text in ["/a   ", "      3.100", "PROBLEM", "1 problem found"] {
+        assert!(colored.contains(&red(text)), "{text}: {colored:?}");
+    }
+    assert!(colored.contains("\n\x1b[1m/a\x1b[0m: "), "{colored:?}");
+    assert!(colored.contains("\n/b "), "{colored:?}");
+    assert!(colored.contains("\x1b[32mok\x1b[0m"), "{colored:?}");
+    // colors do not change the layout
+    let removed = ["\x1b[0m", "\x1b[1m", "\x1b[31m", "\x1b[32m"]
+        .iter()
+        .fold(colored, |text, code| text.replace(code, ""));
+    assert_eq!(removed, plain);
+}
+
+#[test]
 fn test_check_empty_bag() {
     let dir = tempfile::tempdir().unwrap();
     let file = File::create(dir.path().join("empty.mcap")).unwrap();

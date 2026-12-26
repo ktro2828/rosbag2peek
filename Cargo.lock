@@ -3619,6 +3619,8 @@ dependencies = [
 name = "rospeek"
 version = "0.4.0"
 dependencies = [
+ "anstream",
+ "anstyle",
  "anyhow",
  "clap",
  "mcap",

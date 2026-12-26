@@ -1,9 +1,19 @@
 use std::io::{self, Write};
 
+use anstyle::{AnsiColor, Style};
 use rospeek_app::{
     format::{format_bytes, format_count},
-    health::{ExpectedRate, Report, TopicHealth},
+    health::{ExpectedRate, Problem, Report, TopicHealth},
 };
+
+const HEADER: Style = Style::new().bold();
+/// For the list of problems, where red for all of them would be too much.
+const TOPIC: Style = Style::new().bold();
+const OK: Style = AnsiColor::Green.on_default();
+const NO_PROBLEMS: Style = OK.bold();
+const PROBLEM: Style = AnsiColor::Red.on_default().bold();
+/// For topics that are not checked, and their values.
+const UNCHECKED: Style = Style::new().dimmed();
 
 /// Parses `<TOPIC>=<HZ>`.
 pub(crate) fn parse_expected_rate(text: &str) -> Result<ExpectedRate, String> {
@@ -21,7 +31,7 @@ pub(crate) fn parse_positive(text: &str) -> Result<f64, String> {
         .ok_or_else(|| format!("`{text}` is not a positive number"))
 }
 
-/// Writes a table of topics, and problems found in them.
+/// Writes a table of topics, and problems found in them, with colors.
 pub(crate) fn write_report(
     out: &mut dyn Write,
     report: &Report,
@@ -36,7 +46,7 @@ pub(crate) fn write_report(
         .max(5);
     writeln!(
         out,
-        "{:width$}  {:>9}  {:>9}  {:>11}  {:>11}  {:>10}  {:>6}  {:>12}  Status",
+        "{HEADER}{:width$}  {:>9}  {:>9}  {:>11}  {:>11}  {:>10}  {:>6}  {:>12}  Status{HEADER:#}",
         "Topic", "Count", "Rate [Hz]", "Jitter [ms]", "Max gap [s]", "Size", "Share", "Bandwidth"
     )?;
     for topic in topics {
@@ -58,22 +68,38 @@ pub(crate) fn write_report(
         } else {
             "-".to_string()
         };
-        let status = if !topic.problems.is_empty() {
-            "PROBLEM"
+        // gaps are not checked, so that large values do not mean anything
+        let base = match topic.max_gap_sec {
+            Some(_) => Style::new(),
+            None => UNCHECKED,
+        };
+        let (status, style) = if !topic.problems.is_empty() {
+            ("PROBLEM", PROBLEM)
         } else if topic.count == 0 {
-            "empty"
+            ("empty", UNCHECKED)
         } else if topic.max_gap_sec.is_none() {
-            // gaps are not checked
-            "not periodic"
+            ("not periodic", UNCHECKED)
         } else {
-            "ok"
+            ("ok", OK)
         };
         writeln!(
             out,
-            "{:width$}  {:>9}  {rate:>9}  {jitter:>11}  {max_gap:>11}  {:>10}  {share:>6}  {bandwidth:>12}  {status}",
+            "{name}{:width$}{name:#}  {count}{:>9}{count:#}  {hz}{rate:>9}{hz:#}  {base}{jitter:>11}{base:#}  {gap}{max_gap:>11}{gap:#}  {:>10}  {share:>6}  {bandwidth:>12}  {style}{status}{style:#}",
             topic.name,
             format_count(topic.count as u64),
             format_bytes(topic.size),
+            name = style_of(topic, |_| true, Style::new()),
+            count = style_of(
+                topic,
+                |it| matches!(it, Problem::Empty | Problem::Missing),
+                Style::new()
+            ),
+            hz = style_of(
+                topic,
+                |it| matches!(it, Problem::UnexpectedRate { .. }),
+                base
+            ),
+            gap = style_of(topic, |it| matches!(it, Problem::Gap { .. }), base),
         )?;
     }
 
@@ -84,26 +110,41 @@ pub(crate) fn write_report(
     }
     let mut count = 0;
     if report.is_empty {
-        writeln!(out, "The bag has no messages")?;
+        writeln!(out, "{PROBLEM}The bag has no messages{PROBLEM:#}")?;
         count += 1;
     }
     for topic in topics {
         for problem in &topic.problems {
-            writeln!(out, "{}: {problem}", topic.name)?;
+            writeln!(out, "{TOPIC}{}{TOPIC:#}: {problem}", topic.name)?;
             count += 1;
         }
     }
     match count {
-        0 => writeln!(out, "No problems found"),
-        1 => writeln!(out, "1 problem found"),
-        count => writeln!(out, "{count} problems found"),
+        0 => writeln!(out, "{NO_PROBLEMS}No problems found{NO_PROBLEMS:#}"),
+        1 => writeln!(out, "{PROBLEM}1 problem found{PROBLEM:#}"),
+        count => writeln!(out, "{PROBLEM}{count} problems found{PROBLEM:#}"),
     }
+}
+
+/// Returns [`PROBLEM`] if the topic has any of the problems, or the other style.
+fn style_of(topic: &TopicHealth, is_cause: fn(&Problem) -> bool, other: Style) -> Style {
+    match topic.problems.iter().any(is_cause) {
+        true => PROBLEM,
+        false => other,
+    }
+}
+
+fn is_about_stamps(problem: &Problem) -> bool {
+    matches!(
+        problem,
+        Problem::Delay { .. } | Problem::UnsetStamp { .. } | Problem::UnreadableStamp { .. }
+    )
 }
 
 fn write_delays(out: &mut dyn Write, topics: &[TopicHealth], width: usize) -> io::Result<()> {
     writeln!(
         out,
-        "{:width$}  {:>14}  {:>14}  {:>14}  {:>8}  {:>9}  {:>10}",
+        "{HEADER}{:width$}  {:>14}  {:>14}  {:>14}  {:>8}  {:>9}  {:>10}{HEADER:#}",
         "Topic", "Min delay [ms]", "Median [ms]", "Max [ms]", "Backward", "Not set", "Unreadable"
     )?;
     for topic in topics {
@@ -117,11 +158,32 @@ fn write_delays(out: &mut dyn Write, topics: &[TopicHealth], width: usize) -> io
         };
         writeln!(
             out,
-            "{:width$}  {min:>14}  {median:>14}  {max:>14}  {:>8}  {:>9}  {:>10}",
+            "{name}{:width$}{name:#}  {early}{min:>14}{early:#}  {median:>14}  {late}{max:>14}{late:#}  {:>8}  {unset}{:>9}{unset:#}  {unknown}{:>10}{unknown:#}",
             topic.name,
             format_count(delay.backward_count as u64),
             format_count(delay.unset_count as u64),
             format_count(delay.unreadable_count as u64),
+            name = style_of(topic, is_about_stamps, Style::new()),
+            early = style_of(
+                topic,
+                |it| matches!(it, Problem::Delay { worst_sec, .. } if *worst_sec < 0.0),
+                Style::new()
+            ),
+            late = style_of(
+                topic,
+                |it| matches!(it, Problem::Delay { worst_sec, .. } if *worst_sec >= 0.0),
+                Style::new()
+            ),
+            unset = style_of(
+                topic,
+                |it| matches!(it, Problem::UnsetStamp { .. }),
+                Style::new()
+            ),
+            unknown = style_of(
+                topic,
+                |it| matches!(it, Problem::UnreadableStamp { .. }),
+                Style::new()
+            ),
         )?;
     }
     // empty topics are already shown in the other table

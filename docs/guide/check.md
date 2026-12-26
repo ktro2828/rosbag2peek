@@ -15,6 +15,8 @@ Topic          Count  Rate [Hz]  Jitter [ms]  Max gap [s]        Size   Share   
 
 Without options, all topics are checked.
 
+In a terminal, topics with problems and the values that caused them are in red, and values that are not checked are dimmed. Colors are removed when the output goes to a file or another command. Set `NO_COLOR=1` to turn them off, or `CLICOLOR_FORCE=1` to keep them, such as for `less -R`.
+
 ## Problems
 
 | Problem         | Reported when                                                                                   |
