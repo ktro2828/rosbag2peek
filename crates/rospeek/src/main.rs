@@ -122,6 +122,7 @@ fn run(command: Command) -> RosPeekResult<ExitCode> {
             topic,
             format,
             fields,
+            filters,
             since,
             until,
             limit,
@@ -144,19 +145,21 @@ fn run(command: Command) -> RosPeekResult<ExitCode> {
             };
             let query = Query {
                 fields,
+                filters,
                 since,
                 until,
                 limit,
                 offset,
             };
             let filename = export_format.file_name(&topic);
-            export_topic(
+            let count = export_topic(
                 reader.as_ref(),
                 &topic,
                 export_format,
                 Path::new(&filename),
                 &query,
             )?;
+            print(|out| writeln!(out, ">> Dumped messages: {count}"))?;
             print(|out| writeln!(out, "✨Success to save {format:?} to: {filename}"))?;
         }
         Command::Check {

@@ -9,13 +9,17 @@ use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
 use serde_json::{Map, Value, json};
 
 use crate::{
-    BagReader, FieldPath, FieldType, MessageField, MessageSchema, RosPeekResult, SchemaSet, Topic,
-    flatten_json,
+    BagReader, FieldPath, FieldType, Filter, MessageField, MessageSchema, RosPeekResult, SchemaSet,
+    Topic, flatten_json,
 };
 
 /// First bytes of data compressed by zstd. CDR-encoded data never starts with them, because its
 /// first byte is always 0.
 const ZSTD_MAGIC: [u8; 4] = [0x28, 0xb5, 0x2f, 0xfd];
+/// Number of messages decoded in parallel before checking whether the limit is reached. It starts from
+/// the minimum, and is doubled up to the maximum while matched messages are not enough.
+const MIN_CHUNK: usize = 64;
+const MAX_CHUNK: usize = 1024;
 
 #[derive(Debug)]
 enum Endianness {
@@ -368,6 +372,8 @@ fn find_topic(reader: &dyn BagReader, topic: &str) -> RosPeekResult<Topic> {
 pub struct Query {
     /// Fields to keep, or empty to keep whole messages.
     pub fields: Vec<FieldPath>,
+    /// Conditions that messages must match all of.
+    pub filters: Vec<Filter>,
     /// The start time to decode messages from.
     pub since: Option<u64>,
     /// The end time to decode messages to.
@@ -390,17 +396,65 @@ fn decode_messages<T: Send>(
     for field in &query.fields {
         field.validate(&schemas)?;
     }
+    let matchers = query
+        .filters
+        .iter()
+        .map(|filter| filter.compile(&schemas))
+        .collect::<RosPeekResult<Vec<_>>>()?;
 
-    let messages =
-        reader.read_messages_range(topic, query.since, query.until, query.limit, query.offset)?;
+    // matched messages are unknown until they are decoded, so the reader cannot page them
+    let is_filtered = !matchers.is_empty();
+    let (limit, offset) = if is_filtered {
+        (None, None)
+    } else {
+        (query.limit, query.offset)
+    };
+    let messages = reader.read_messages_range(topic, query.since, query.until, limit, offset)?;
 
-    messages
-        .par_iter()
-        .map_init(
-            || CdrDecoder::from_schemas(&schemas),
-            |decoder, msg| convert(decoder.reset(&msg.data).decode(schemas.root())?),
-        )
-        .collect()
+    let mut to_skip = query.offset.filter(|_| is_filtered).unwrap_or(0);
+    let mut to_take = query.limit.unwrap_or(usize::MAX);
+    let mut output = Vec::new();
+    let mut rest = messages.as_slice();
+    let mut chunk_size = MIN_CHUNK;
+    while !rest.is_empty() && to_take > 0 {
+        // stop soon after enough messages matched, because decoded ones can be large
+        let size = to_skip.saturating_add(to_take).max(chunk_size);
+        chunk_size = (chunk_size * 2).min(MAX_CHUNK);
+        let (chunk, after) = rest.split_at(size.min(rest.len()));
+        rest = after;
+
+        let converted = chunk
+            .par_iter()
+            .map_init(
+                || CdrDecoder::from_schemas(&schemas),
+                |decoder, msg| {
+                    let message = decoder.reset(&msg.data).decode(schemas.root())?;
+                    if matchers.iter().all(|matcher| matcher.is_match(&message)) {
+                        convert(message).map(Some)
+                    } else {
+                        Ok(None)
+                    }
+                },
+            )
+            .collect::<Vec<RosPeekResult<_>>>();
+
+        for message in converted {
+            if to_take == 0 {
+                // the rest is not needed even if it is broken
+                break;
+            }
+            let Some(matched) = message? else {
+                continue;
+            };
+            if to_skip > 0 {
+                to_skip -= 1;
+            } else {
+                output.push(matched);
+                to_take -= 1;
+            }
+        }
+    }
+    Ok(output)
 }
 
 /// Decodes messages for a given topic into JSON parallel.

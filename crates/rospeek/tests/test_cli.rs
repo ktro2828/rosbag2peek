@@ -159,6 +159,30 @@ fn test_dump_fields() {
 }
 
 #[test]
+fn test_dump_where() {
+    let dir = tempfile::tempdir().unwrap();
+    write_bag(dir.path());
+    let args = ["dump", "test.mcap", "-t", TOPIC, "--where", "data == hi"];
+
+    for (more, count) in [(&[][..], 1), (&["--where", "data != 'hi'"], 0)] {
+        let output = run(&[&args[..], more].concat(), dir.path());
+        assert_eq!(output.status.code(), Some(0));
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let expected = format!(">> Dumped messages: {count}\n");
+        assert!(stdout.contains(&expected), "{stdout}");
+        let json = fs::read_to_string(dir.path().join("test_topic.json")).unwrap();
+        assert_eq!(json.contains("\"hi\""), count == 1, "{json}");
+    }
+
+    let output = run(&[&args[..5], &["data > hi"]].concat(), dir.path());
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr),
+        "error: Invalid operator in `data > hi`, use == or != for string\n"
+    );
+}
+
+#[test]
 fn test_missing_bag() {
     let dir = tempfile::tempdir().unwrap();
     for bag in ["missing.mcap", "missing.db3"] {

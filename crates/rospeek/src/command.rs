@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use clap::{Subcommand, ValueEnum};
 use rospeek_app::health::ExpectedRate;
-use rospeek_core::FieldPath;
+use rospeek_core::{FieldPath, Filter};
 
 use crate::check::{parse_expected_rate, parse_positive};
 
@@ -80,6 +80,13 @@ pub(crate) enum Command {
             help = "Fields to dump, separated by commas (e.g. header.stamp,status[0].level) [default: all fields]"
         )]
         fields: Vec<FieldPath>,
+
+        #[arg(
+            long = "where",
+            value_name = "CONDITION",
+            help = "Dump only messages that match (e.g. \"status.level >= 1\"), which can be repeated to match all"
+        )]
+        filters: Vec<Filter>,
 
         #[arg(long, help = "Timestamp in nanoseconds since which to read messages")]
         since: Option<u64>,

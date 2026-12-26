@@ -134,6 +134,9 @@ rospeek dump <BAG> -t /foo/bar -f csv
 # Dump only some fields, whose columns are in this order
 rospeek dump <BAG> -t /odom -f csv --fields header.stamp,pose.pose.position.x,twist.twist.linear.x
 
+# Dump only messages that match all conditions
+rospeek dump <BAG> -t /diagnostics --where "status.level >= 1" --where "status.name == motor"
+
 # Dump messages between two timestamps in nanoseconds
 rospeek dump <BAG> -t /foo/bar --since 1640995200000000000 --until 1640995260000000000
 
@@ -153,6 +156,13 @@ The output file is saved in the current directory, and named after the topic wit
 | `status.level`    | A field of all elements of an array |
 
 In JSON, each message becomes an object with these paths as the keys. If an array is shorter than the index, the value is `null` in JSON and empty in CSV.
+
+`--where` takes a path, an operator and a value. Quote the whole condition, since `>` and `<` have a meaning in the shell. Repeat it to add more conditions, all of which must match.
+
+- Numbers can be compared with `==`, `!=`, `>=`, `<=`, `>` and `<`, while strings and booleans only with `==` and `!=`
+- A condition on an array, such as `status.level >= 1`, matches if any element does. Each condition is checked separately, so different elements can match them
+- NaN and infinity never match, since they are decoded as `null`
+- `--offset` and `--limit` count only the messages that match
 
 ### 🩺 Health check
 

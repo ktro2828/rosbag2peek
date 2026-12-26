@@ -2,7 +2,7 @@ use std::path::Path;
 
 use rospeek_core::{
     BagReader, BagStats, DefinitionEncoding, ExportFormat, MessageDefinition, Query, RawMessage,
-    RosPeekResult, StorageType, Topic, export_topic, try_decode_series,
+    RosPeekResult, StorageType, Topic, export_topic, try_decode_csv, try_decode_series,
 };
 
 /// Reader with `/foo`, where the first message has an empty array and is newer than the second.
@@ -61,7 +61,8 @@ impl BagReader for FakeReader {
 
 fn export(topic: &str, format: ExportFormat, path: &Path) -> RosPeekResult<()> {
     let reader = FakeReader::open("")?;
-    export_topic(&reader, topic, format, path, &Query::default())
+    export_topic(&reader, topic, format, path, &Query::default())?;
+    Ok(())
 }
 
 #[test]
@@ -144,4 +145,112 @@ fn test_export_fields() {
         error.to_string(),
         "Field not found: c, fields of foo_msgs/msg/Foo are: a, b"
     );
+}
+
+#[test]
+fn test_filter() {
+    let reader = FakeReader::open("").unwrap();
+    let decode = |filters: &[&str], limit, offset| {
+        let query = Query {
+            fields: vec!["b".parse().unwrap()],
+            filters: filters.iter().map(|it| it.parse().unwrap()).collect(),
+            limit,
+            offset,
+            ..Default::default()
+        };
+        try_decode_csv(&reader, "/foo", &query).map(|(_, rows)| rows.concat())
+    };
+
+    assert_eq!(decode(&["b >= 7"], None, None).unwrap(), ["7", "8"]);
+    // the field does not have to be selected
+    assert_eq!(decode(&["a == 2"], None, None).unwrap(), ["8"]);
+    assert!(
+        decode(&["b == 7", "a == 2"], None, None)
+            .unwrap()
+            .is_empty()
+    );
+    // messages are filtered before they are counted
+    assert_eq!(decode(&["b == 8"], Some(1), None).unwrap(), ["8"]);
+    assert_eq!(decode(&["b >= 7"], Some(1), Some(1)).unwrap(), ["8"]);
+    assert!(decode(&["b == 8"], None, Some(1)).unwrap().is_empty());
+
+    assert!(decode(&["c == 1"], None, None).is_err());
+}
+
+/// Reader whose `/foo` has the given number of messages with `b` of 0, 1, ..., and then a broken one.
+struct LongReader(FakeReader, u8);
+
+impl BagReader for LongReader {
+    fn open<P: AsRef<Path>>(path: P) -> RosPeekResult<Self> {
+        Ok(Self(FakeReader::open(path)?, 200))
+    }
+
+    fn stats(&self) -> &BagStats {
+        self.0.stats()
+    }
+
+    fn topics(&self) -> RosPeekResult<Vec<Topic>> {
+        self.0.topics()
+    }
+
+    fn message_definition(&self, type_name: &str) -> RosPeekResult<Option<MessageDefinition>> {
+        self.0.message_definition(type_name)
+    }
+
+    fn read_messages(&self, _topic_name: &str) -> RosPeekResult<Vec<RawMessage>> {
+        let message = |timestamp: u8, data: &[u8]| RawMessage {
+            timestamp: timestamp.into(),
+            topic_id: 0,
+            data: data.to_vec(),
+        };
+        let mut messages: Vec<_> = (0..self.1)
+            .map(|b| message(b, &[0, 1, 0, 0, 0, 0, 0, 0, b]))
+            .collect();
+        messages.push(message(self.1, &[0, 1, 0, 0]));
+        Ok(messages)
+    }
+}
+
+#[test]
+fn test_limit_of_filtered_messages() {
+    let reader = LongReader::open("").unwrap();
+    let decode = |filter: &str, limit, offset| {
+        let query = Query {
+            fields: vec!["b".parse().unwrap()],
+            filters: vec![filter.parse().unwrap()],
+            limit,
+            offset,
+            ..Default::default()
+        };
+        try_decode_csv(&reader, "/foo", &query).map(|(_, rows)| rows.concat())
+    };
+
+    // the broken message is not reached
+    assert_eq!(decode("b >= 0", Some(2), None).unwrap(), ["0", "1"]);
+    assert!(decode("b >= 0", Some(0), None).unwrap().is_empty());
+    // matched messages are counted over chunks
+    let expected: Vec<_> = (70..140).map(|b| b.to_string()).collect();
+    assert_eq!(decode("b >= 60", Some(70), Some(10)).unwrap(), expected);
+
+    // the broken message right after the last one does not matter
+    assert_eq!(decode("b == 199", Some(1), None).unwrap(), ["199"]);
+    assert!(decode("b == 199", Some(2), None).is_err());
+    assert!(decode("b >= 0", None, None).is_err());
+}
+
+#[test]
+fn test_export_csv_without_messages() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("foo.csv");
+    let reader = FakeReader::open("").unwrap();
+    for (fields, expected) in [(vec![], ""), (vec!["b".parse().unwrap()], "b\n")] {
+        let query = Query {
+            fields,
+            filters: vec!["b == 0".parse().unwrap()],
+            ..Default::default()
+        };
+        let count = export_topic(&reader, "/foo", ExportFormat::Csv, &path, &query).unwrap();
+        assert_eq!(count, 0);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), expected);
+    }
 }
