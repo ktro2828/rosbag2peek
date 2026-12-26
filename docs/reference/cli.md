@@ -40,17 +40,18 @@ See [Inspect a bag](../guide/inspect.md#messages-of-a-topic).
 rospeek dump [OPTIONS] --topic <TOPIC> <BAG>
 ```
 
-| Option                  | Description                                                         | Default      |
-| ----------------------- | ------------------------------------------------------------------- | ------------ |
-| `-t, --topic <TOPIC>`   | Topic to decode                                                     | Required     |
-| `-f, --format <FORMAT>` | `json` or `csv`                                                     | `json`       |
-| `--fields <FIELDS>`     | Fields to dump, separated by commas                                 | All fields   |
-| `--log-time`            | Add the time when messages were recorded as `log_time`              | Not added    |
-| `--where <CONDITION>`   | Dump only messages that match, which can be repeated to match all   | All messages |
-| `--since <TIME>`        | [Time](fields-conditions-time.md#time) since which to read messages | Start        |
-| `--until <TIME>`        | [Time](fields-conditions-time.md#time) until which to read messages | End          |
-| `--limit <LIMIT>`       | Maximum number of messages to dump                                  | No limit     |
-| `--offset <OFFSET>`     | Number of messages to skip after filtering                          | 0            |
+| Option                  | Description                                                         | Default                                     |
+| ----------------------- | ------------------------------------------------------------------- | ------------------------------------------- |
+| `-t, --topic <TOPIC>`   | Topic to decode                                                     | Required                                    |
+| `-f, --format <FORMAT>` | `json` or `csv`                                                     | From the extension of `--output`, or `json` |
+| `-o, --output <PATH>`   | File to write, or `-` for stdout                                    | Named after the topic                       |
+| `--fields <FIELDS>`     | Fields to dump, separated by commas                                 | All fields                                  |
+| `--log-time`            | Add the time when messages were recorded as `log_time`              | Not added                                   |
+| `--where <CONDITION>`   | Dump only messages that match, which can be repeated to match all   | All messages                                |
+| `--since <TIME>`        | [Time](fields-conditions-time.md#time) since which to read messages | Start                                       |
+| `--until <TIME>`        | [Time](fields-conditions-time.md#time) until which to read messages | End                                         |
+| `--limit <LIMIT>`       | Maximum number of messages to dump                                  | No limit                                    |
+| `--offset <OFFSET>`     | Number of messages to skip after filtering                          | 0                                           |
 
 See [Export messages](../guide/export.md).
 

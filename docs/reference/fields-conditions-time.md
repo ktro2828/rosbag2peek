@@ -17,7 +17,6 @@ If the path is wrong, the error shows the fields you can use:
 
 ```console
 $ rospeek dump robot_demo -t /diagnostics --fields status.nam
-...
 error: Field not found: status.nam, fields of diagnostic_msgs/msg/DiagnosticStatus are: level, name, message, hardware_id, values
 ```
 

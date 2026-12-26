@@ -1,5 +1,6 @@
 mod check;
 mod command;
+mod dump;
 mod search;
 mod topic;
 
@@ -10,12 +11,11 @@ use rospeek_app::{
     format::format_time,
     health::{self, CheckOptions},
 };
-use rospeek_core::{
-    BagReader, BagTime, ExportFormat, Query, RosPeekResult, SearchQuery, export_topic,
-};
+use rospeek_core::{BagReader, BagTime, Query, RosPeekResult, SearchQuery};
 use std::{
     cmp::Reverse,
     collections::BTreeMap,
+    fmt::Display,
     io::{self, BufWriter, ErrorKind, Write},
     path::Path,
     process::ExitCode,
@@ -24,6 +24,7 @@ use std::{
 use crate::{
     check::write_report,
     command::{Command, DumpFormat, SortOrder},
+    dump::dump,
     search::write_matches,
     topic::ensure_topic,
 };
@@ -42,6 +43,11 @@ fn print(write: impl FnOnce(&mut dyn Write) -> io::Result<()>) -> io::Result<()>
         Err(e) if e.kind() == ErrorKind::BrokenPipe => Ok(()),
         result => result,
     }
+}
+
+/// Write a line into stderr, and do not panic even if it is closed.
+fn report(message: impl Display) {
+    let _ = writeln!(io::stderr(), "{message}");
 }
 
 fn open_bag(bag: &Path) -> RosPeekResult<Box<dyn BagReader>> {
@@ -78,8 +84,7 @@ fn main() -> ExitCode {
     match run(command) {
         Ok(code) => code,
         Err(e) => {
-            // do not panic even if stderr is closed
-            let _ = writeln!(io::stderr(), "error: {e:#}");
+            report(format_args!("error: {e:#}"));
             failure
         }
     }
@@ -146,6 +151,7 @@ fn run(command: Command) -> RosPeekResult<ExitCode> {
             bag,
             topic,
             format,
+            output,
             fields,
             log_time,
             filters,
@@ -158,18 +164,6 @@ fn run(command: Command) -> RosPeekResult<ExitCode> {
             ensure_topic(reader.as_ref(), &bag, &topic)?;
             let (since, until) = resolve_range(reader.as_ref(), since, until)?;
 
-            print(|out| writeln!(out, ">> Start decoding: {topic}"))?;
-            print(|out| {
-                writeln!(
-                    out,
-                    "✨Successfully opened bag, starting to decode messages"
-                )
-            })?;
-            print(|out| writeln!(out, ">> Start dumping results into {format:?}"))?;
-            let export_format = match format {
-                DumpFormat::Json => ExportFormat::Json,
-                DumpFormat::Csv => ExportFormat::Csv,
-            };
             let query = Query {
                 fields,
                 log_time,
@@ -179,16 +173,13 @@ fn run(command: Command) -> RosPeekResult<ExitCode> {
                 limit,
                 offset,
             };
-            let filename = export_format.file_name(&topic);
-            let count = export_topic(
+            dump(
                 reader.as_ref(),
                 &topic,
-                export_format,
-                Path::new(&filename),
+                format.map(DumpFormat::into),
+                output,
                 &query,
             )?;
-            print(|out| writeln!(out, ">> Dumped messages: {count}"))?;
-            print(|out| writeln!(out, "✨Success to save {format:?} to: {filename}"))?;
         }
         Command::Search {
             bag,
@@ -217,13 +208,10 @@ fn run(command: Command) -> RosPeekResult<ExitCode> {
             })?;
             let skipped = result?;
             for topic in &skipped {
-                // do not panic even if stderr is closed
-                let _ = writeln!(
-                    io::stderr(),
+                report(format_args!(
                     "warning: {} was not fully searched: {}",
-                    topic.topic,
-                    topic.reason
-                );
+                    topic.topic, topic.reason
+                ));
             }
             // the result is incomplete for what the user asked for
             if !query.topics.is_empty() && !skipped.is_empty() {
