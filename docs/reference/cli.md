@@ -40,17 +40,17 @@ See [Inspect a bag](../guide/inspect.md#messages-of-a-topic).
 rospeek dump [OPTIONS] --topic <TOPIC> <BAG>
 ```
 
-| Option                  | Description                                                       | Default      |
-| ----------------------- | ----------------------------------------------------------------- | ------------ |
-| `-t, --topic <TOPIC>`   | Topic to decode                                                   | Required     |
-| `-f, --format <FORMAT>` | `json` or `csv`                                                   | `json`       |
-| `--fields <FIELDS>`     | Fields to dump, separated by commas                               | All fields   |
-| `--log-time`            | Add the time when messages were recorded as `log_time`            | Not added    |
-| `--where <CONDITION>`   | Dump only messages that match, which can be repeated to match all | All messages |
-| `--since <SINCE>`       | Time in nanoseconds since which to read messages                  | Start        |
-| `--until <UNTIL>`       | Time in nanoseconds until which to read messages                  | End          |
-| `--limit <LIMIT>`       | Maximum number of messages to dump                                | No limit     |
-| `--offset <OFFSET>`     | Number of messages to skip after filtering                        | 0            |
+| Option                  | Description                                                         | Default      |
+| ----------------------- | ------------------------------------------------------------------- | ------------ |
+| `-t, --topic <TOPIC>`   | Topic to decode                                                     | Required     |
+| `-f, --format <FORMAT>` | `json` or `csv`                                                     | `json`       |
+| `--fields <FIELDS>`     | Fields to dump, separated by commas                                 | All fields   |
+| `--log-time`            | Add the time when messages were recorded as `log_time`              | Not added    |
+| `--where <CONDITION>`   | Dump only messages that match, which can be repeated to match all   | All messages |
+| `--since <TIME>`        | [Time](fields-conditions-time.md#time) since which to read messages | Start        |
+| `--until <TIME>`        | [Time](fields-conditions-time.md#time) until which to read messages | End          |
+| `--limit <LIMIT>`       | Maximum number of messages to dump                                  | No limit     |
+| `--offset <OFFSET>`     | Number of messages to skip after filtering                          | 0            |
 
 See [Export messages](../guide/export.md).
 
@@ -60,12 +60,12 @@ See [Export messages](../guide/export.md).
 rospeek search [OPTIONS] <BAG> <TEXT>
 ```
 
-| Option                | Description                                        | Default    |
-| --------------------- | -------------------------------------------------- | ---------- |
-| `-t, --topic <TOPIC>` | Topic to search, which can be repeated             | All topics |
-| `--since <SINCE>`     | Time in nanoseconds since which to search messages | Start      |
-| `--until <UNTIL>`     | Time in nanoseconds until which to search messages | End        |
-| `--limit <LIMIT>`     | Maximum number of matches to show                  | No limit   |
+| Option                | Description                                                           | Default    |
+| --------------------- | --------------------------------------------------------------------- | ---------- |
+| `-t, --topic <TOPIC>` | Topic to search, which can be repeated                                | All topics |
+| `--since <TIME>`      | [Time](fields-conditions-time.md#time) since which to search messages | Start      |
+| `--until <TIME>`      | [Time](fields-conditions-time.md#time) until which to search messages | End        |
+| `--limit <LIMIT>`     | Maximum number of matches to show                                     | No limit   |
 
 See [Search for a text](../guide/search.md).
 

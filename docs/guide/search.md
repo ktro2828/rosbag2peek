@@ -14,7 +14,7 @@ Matches are shown as soon as they are found. Limit the topics or the [time](../r
 
 ```bash
 rospeek search <BAG> "timed out" -t /rosout -t /diagnostics
-rospeek search <BAG> motor --since 1767258020000000000 --until 1767258030000000000
+rospeek search <BAG> motor --since +20s --until +30s
 ```
 
 ## What matches

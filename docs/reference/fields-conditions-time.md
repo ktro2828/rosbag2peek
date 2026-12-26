@@ -41,6 +41,18 @@ A condition is a path, an operator and a value, such as `status.level >= 1` or `
 
 ## Time
 
-All commands use the time when messages were recorded, not when they were published. It is the time in nanoseconds since 1970-01-01 UTC, and can be passed to `--since` and `--until` of [`dump`](../guide/export.md) and [`search`](../guide/search.md).
+All commands use the time when messages were recorded, not when they were published.
+
+`--since` and `--until` of [`dump`](../guide/export.md) and [`search`](../guide/search.md) take one of the following, and include messages at that time:
+
+| Format                           | Example                                               |
+| -------------------------------- | ----------------------------------------------------- |
+| RFC 3339                         | `2026-01-01T09:00:20Z`, `2026-01-01T18:00:20.5+09:00` |
+| Offset from the start of the bag | `+10s`, `+1.5s`, `+1m30s`                             |
+| Nanoseconds since 1970-01-01 UTC | `1767258020000000000`                                 |
+
+- Times without a time zone, such as `2026-01-01 09:00:20.030` shown by [`check`](../guide/check.md), are in UTC. Quote them if they have a space
+- Units of offsets are `h`, `m`, `s`, `ms`, `us` and `ns`
+- The start of the bag is `Start` of [`info`](../guide/inspect.md), which is the first message of all topics
 
 To find the time of a message, use [`show`](../guide/inspect.md#messages-of-a-topic), `search`, or `dump` with `--log-time`.

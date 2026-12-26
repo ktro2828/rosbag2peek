@@ -497,6 +497,13 @@ fn test_search() {
         ]),
         "3 /a data: motor\n"
     );
+    // the bag starts at 1 ns
+    assert_eq!(
+        clean(&[
+            "motor", "-t", "/a", "-t", "/b", "--since", "+2ns", "--until", "+3ns"
+        ]),
+        "3 /a data: motor\n"
+    );
     assert_eq!(
         clean(&["motor", "-t", "/b", "--limit", "1"])
             .lines()
@@ -509,4 +516,52 @@ fn test_search() {
     let (code, _, stderr) = search(&["motor", "-t", "/c"]);
     assert_eq!(code, 1);
     assert!(stderr.contains("topic not found: /c"), "{stderr}");
+}
+
+#[test]
+fn test_time_range() {
+    let dir = tempfile::tempdir().unwrap();
+    // messages every 100 ms from the Unix epoch
+    write_bag_with_gap(dir.path());
+
+    for (since, until, expected) in [
+        ("200000000", "400000000", 3),
+        ("1970-01-01T00:00:00.2Z", "1970-01-01T09:00:00.4+09:00", 3),
+        ("1970-01-01 00:00:00.200", "+400ms", 3),
+        ("+9.5s", "+1m", 5),
+    ] {
+        let args = [
+            "dump", "gap.mcap", "-t", "/b", "--since", since, "--until", until,
+        ];
+        let output = run(&args, dir.path());
+        assert!(output.status.success(), "{output:?}");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            stdout.contains(&format!("messages: {expected}\n")),
+            "{since} {until}: {stdout}"
+        );
+    }
+
+    // the file of the last dump is not overwritten
+    let last = fs::read(dir.path().join("b.json")).unwrap();
+    let args = [
+        "dump",
+        "gap.mcap",
+        "-t",
+        "/b",
+        "--since",
+        "+3s",
+        "--until",
+        "1970-01-01T00:00:02Z",
+    ];
+    assert_error(
+        &run(&args, dir.path()),
+        "error: --since (1970-01-01 00:00:03.000 UTC) is later than --until (1970-01-01 00:00:02.000 UTC)\n",
+    );
+    assert_eq!(fs::read(dir.path().join("b.json")).unwrap(), last);
+
+    let args = ["dump", "gap.mcap", "-t", "/b", "--since", "10s"];
+    let output = run(&args, dir.path());
+    assert_eq!(output.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("such as +10s"));
 }

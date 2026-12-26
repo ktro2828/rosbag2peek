@@ -3,13 +3,16 @@ mod command;
 mod search;
 mod topic;
 
-use anyhow::Context;
+use anyhow::{Context, ensure};
 use clap::Parser;
 use rospeek_app::{
     backend::create_reader,
+    format::format_time,
     health::{self, CheckOptions},
 };
-use rospeek_core::{BagReader, ExportFormat, Query, RosPeekResult, SearchQuery, export_topic};
+use rospeek_core::{
+    BagReader, BagTime, ExportFormat, Query, RosPeekResult, SearchQuery, export_topic,
+};
 use std::{
     cmp::Reverse,
     collections::BTreeMap,
@@ -43,6 +46,26 @@ fn print(write: impl FnOnce(&mut dyn Write) -> io::Result<()>) -> io::Result<()>
 
 fn open_bag(bag: &Path) -> RosPeekResult<Box<dyn BagReader>> {
     create_reader(bag).with_context(|| format!("failed to open {}", bag.display()))
+}
+
+/// Converts the times given by the user into nanoseconds since the Unix epoch.
+fn resolve_range(
+    reader: &dyn BagReader,
+    since: Option<BagTime>,
+    until: Option<BagTime>,
+) -> RosPeekResult<(Option<u64>, Option<u64>)> {
+    let start_ns = reader.stats().start_ns;
+    let since = since.map(|time| time.resolve(start_ns));
+    let until = until.map(|time| time.resolve(start_ns));
+    if let (Some(since), Some(until)) = (since, until) {
+        ensure!(
+            since <= until,
+            "--since ({} UTC) is later than --until ({} UTC)",
+            format_time(since),
+            format_time(until)
+        );
+    }
+    Ok((since, until))
 }
 
 fn main() -> ExitCode {
@@ -133,6 +156,7 @@ fn run(command: Command) -> RosPeekResult<ExitCode> {
         } => {
             let reader = open_bag(&bag)?;
             ensure_topic(reader.as_ref(), &bag, &topic)?;
+            let (since, until) = resolve_range(reader.as_ref(), since, until)?;
 
             print(|out| writeln!(out, ">> Start decoding: {topic}"))?;
             print(|out| {
@@ -178,6 +202,7 @@ fn run(command: Command) -> RosPeekResult<ExitCode> {
             for name in &topic {
                 ensure_topic(reader.as_ref(), &bag, name)?;
             }
+            let (since, until) = resolve_range(reader.as_ref(), since, until)?;
             let query = SearchQuery {
                 text,
                 topics: topic,
