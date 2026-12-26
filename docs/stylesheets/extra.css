@@ -1,0 +1,14 @@
+/* wide enough for the output of `rospeek check` */
+.md-grid {
+  max-width: 68rem;
+}
+
+/* keep options and names of columns in one piece */
+.md-typeset td code {
+  white-space: nowrap;
+}
+
+/* wrap long lines, such as errors */
+.md-typeset .wrap pre > code {
+  white-space: pre-wrap;
+}

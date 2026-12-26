@@ -1,0 +1,6 @@
+{
+  "ignorePatterns": [
+    { "pattern": "^https://ktro2828\\.github\\.io/rosbag2peek/" },
+    { "pattern": "^http://localhost" }
+  ]
+}

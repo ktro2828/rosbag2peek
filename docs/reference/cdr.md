@@ -10,7 +10,7 @@ ROS 2 uses CDR (specifically _XCDR1_) via its DDS middleware to transmit and sto
 
 Serialized CDR payload in DDS/ROS 2 typically consists of:
 
-```css
+```txt
 0........................4..................... bytes
 | [Encapsulation Header] | [Serialized Body]
 ```
@@ -20,7 +20,7 @@ Serialized CDR payload in DDS/ROS 2 typically consists of:
 The **Encapsulation Header** is a 4-byte prefix defined by the OMG DDS-XTypes specification.
 It indicates the endianness and format of the serialized data.
 
-```css
+```txt
 0...2...........8...............16..............24..............32
 +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
 |   representation_identifier   |    representation_options     |
@@ -72,16 +72,16 @@ For example, the definition of `Point` in IDL and its binary representation are 
 ```txt
 /// IDL Point
 module Point {
-  double x;
-  double y;
-  double z;
+  float x;
+  float y;
+  float z;
 };
 
 /// Binary representation of `Point`
 0x00 0x01 0x00 0x00   // Encapsulation header (Little Endian)
-0x00 0x00 0x80 3F     // x = 1.0
-0x00 0x00 0x00 40     // y = 2.0
-0x00 0x00 0x40 40     // z = 3.0
+0x00 0x00 0x80 0x3F    // x = 1.0
+0x00 0x00 0x00 0x40    // y = 2.0
+0x00 0x00 0x40 0x40    // z = 3.0
 ```
 
 The following table shows the mapping between IDL types and Rust types for sequential types:
@@ -96,7 +96,7 @@ For fixed array types, the length is described as `T__N` in IDL as follows:
 
 ```txt
 module Array {
-  double__3 value;
+  float__3 value;
 };
 
 /// Binary representation of `Array`
