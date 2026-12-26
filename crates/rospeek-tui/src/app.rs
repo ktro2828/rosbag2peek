@@ -8,6 +8,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::Frame;
 use rospeek_app::{
     backend::{Backend, NO_STAMP},
+    matches::Matches,
     selection::Selection,
     timeline::{Playback, SPEEDS},
     worker::{Event, Notify, SeriesKey, SeriesSource, Worker},
@@ -22,6 +23,7 @@ use crate::{
 };
 
 const PAGE_SIZE: usize = 100;
+const NO_TIMELINE: &str = "The timeline is not available";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Focus {
@@ -34,6 +36,8 @@ pub(crate) enum Focus {
 pub(crate) enum Prompt {
     /// Filter topics or search fields. It has the text before the input to cancel it.
     Search { previous: String },
+    /// Condition of messages to jump to.
+    Condition(String),
     /// Path to export messages to.
     Export {
         path: String,
@@ -142,7 +146,7 @@ impl<B: Backend + 'static> App<B> {
             return;
         };
         let selection = &mut messages.selection;
-        selection.current = self.playback.current_offset(&selection.topic.name);
+        selection.set_current(&self.playback);
         if self.follow
             && let Some(offset) = selection.offset_to_follow()
         {
@@ -186,6 +190,24 @@ impl<B: Backend + 'static> App<B> {
                         self.plot
                             .series
                             .set_values(&key, values, stats.start_ns, |time, value| (time, value));
+                    }
+                }
+                Event::Found {
+                    topic,
+                    condition,
+                    messages,
+                } => {
+                    if let Some(list) = &mut self.messages {
+                        let playback = &mut self.playback;
+                        match list
+                            .selection
+                            .set_found(&topic, &condition, messages, playback)
+                        {
+                            Ok(moved) => self.follow |= moved,
+                            // it would look like an error of the prompt, and is shown again by m
+                            Err(_) if self.prompt.is_some() => {}
+                            Err(e) => self.status = Some(Status::Error(e)),
+                        }
                     }
                 }
                 Event::Timeline(timeline) => self.playback.set_timeline(timeline),
@@ -241,6 +263,9 @@ impl<B: Backend + 'static> App<B> {
             KeyCode::Char('>') => self.seek(|playback| playback.seek_by(10.0)),
             KeyCode::Char('[') => self.step_message(false),
             KeyCode::Char(']') => self.step_message(true),
+            KeyCode::Char('w') => self.start_condition(),
+            KeyCode::Char('m') => self.jump(true),
+            KeyCode::Char('M') => self.jump(false),
             KeyCode::Char('s') => self.change_speed(1),
             KeyCode::Char('S') => self.change_speed(-1),
             KeyCode::Char('t') => self.show_all_lanes = !self.show_all_lanes,
@@ -261,9 +286,60 @@ impl<B: Backend + 'static> App<B> {
             seek(&mut self.playback);
             self.follow = true;
         } else {
-            let text = "The timeline is not available".to_string();
-            self.status = Some(Status::Error(text));
+            self.show_error(NO_TIMELINE);
         }
+    }
+
+    fn show_error(&mut self, text: &str) {
+        self.status = Some(Status::Error(text.to_string()));
+    }
+
+    fn start_condition(&mut self) {
+        let Some(messages) = &self.messages else {
+            return;
+        };
+        if self.playback.loaded().is_none() {
+            self.show_error(NO_TIMELINE);
+            return;
+        }
+        let matches = messages.selection.matches.as_ref();
+        let text = matches.map_or(String::new(), |matches| matches.condition.clone());
+        self.prompt = Some(Prompt::Condition(text));
+    }
+
+    /// Finds messages that match the condition, or clears the current one if it is empty.
+    fn find(&mut self, condition: String) {
+        let Some(messages) = &mut self.messages else {
+            return;
+        };
+        let selection = &mut messages.selection;
+        if condition.trim().is_empty() {
+            selection.matches = None;
+            return;
+        }
+        let topic = selection.topic.name.clone();
+        selection.matches = Some(Matches::new(condition.clone()));
+        self.worker.find::<B>(topic, condition);
+    }
+
+    /// Jumps to the next or the previous match.
+    fn jump(&mut self, forward: bool) {
+        let Some(messages) = &self.messages else {
+            return;
+        };
+        let selection = &messages.selection;
+        if selection.jump_to_neighbor(&mut self.playback, forward) {
+            self.follow = true;
+            return;
+        }
+        let text = match selection.matches.as_ref().map(|matches| &matches.found) {
+            None => "Press w to input a condition first",
+            Some(None) => "Still searching",
+            Some(Some(Err(e))) => &e.clone(),
+            Some(Some(Ok(_))) if forward => "No more matches after this",
+            Some(Some(Ok(_))) => "No more matches before this",
+        };
+        self.show_error(text);
     }
 
     fn step_message(&mut self, forward: bool) {
@@ -408,6 +484,14 @@ impl<B: Backend + 'static> App<B> {
                 }
                 self.prompt = Some(Prompt::Search { previous });
             }
+            Prompt::Condition(mut text) => match key.code {
+                KeyCode::Esc => {}
+                KeyCode::Enter => self.find(text),
+                _ => {
+                    edit(&mut text, key);
+                    self.prompt = Some(Prompt::Condition(text));
+                }
+            },
             Prompt::Export {
                 mut path,
                 confirming,

@@ -45,3 +45,42 @@ fn test_delays() {
     let error = delays(DEFINITION, &[0x28, 0xb5, 0x2f, 0xfd]).unwrap_err();
     assert!(error.contains("compressed or broken"), "{error}");
 }
+
+#[test]
+fn test_find() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("foo.mcap");
+    let mut writer = mcap::Writer::new(File::create(&path).unwrap()).unwrap();
+    let schema = writer
+        .add_schema("foo_msgs/msg/Foo", "ros2msg", b"uint8 a")
+        .unwrap();
+    let channel_id = writer
+        .add_channel(schema, "/foo", "cdr", &BTreeMap::new())
+        .unwrap();
+    // some messages have the same timestamp, and they are not in the order of time
+    let times = [20, 10, 20, 30, 20];
+    for (value, log_time) in (0..).zip(times) {
+        let header = MessageHeader {
+            channel_id,
+            sequence: 0,
+            log_time,
+            publish_time: 0,
+        };
+        let data = [0, 1, 0, 0, value];
+        writer.write_to_known_channel(&header, &data).unwrap();
+    }
+    writer.finish().unwrap();
+
+    let backend = ReaderBackend::open(&path).unwrap();
+    let found = backend.find("/foo", &"a != 2".parse().unwrap()).unwrap();
+    assert_eq!(found, [(10, 1), (20, 0), (20, 4), (30, 3)]);
+    // offsets are the same as the ones of pages and the timeline
+    let timestamps = backend.timestamps().unwrap();
+    for (time, offset) in found {
+        let page = backend
+            .read_messages("/foo", None, 1, Some(offset))
+            .unwrap();
+        assert_eq!((page[0].timestamp, page[0].data[4]), (time, offset as u8));
+        assert_eq!(timestamps["/foo"][offset], time);
+    }
+}

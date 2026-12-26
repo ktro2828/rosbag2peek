@@ -5,8 +5,8 @@ use egui::{ViewportCommand, ViewportEvent, ViewportId};
 use egui_kittest::{Harness, kittest::Queryable};
 use rospeek_app::backend::Backend;
 use rospeek_core::{
-    BagStats, DefinitionEncoding, ExportFormat, MessageDefinition, RawMessage, RosPeekResult,
-    SchemaSet, StorageType, Topic,
+    BagStats, CdrDecoder, DefinitionEncoding, ExportFormat, Filter, MessageDefinition, RawMessage,
+    RosPeekResult, SchemaSet, StorageType, Topic,
 };
 use rospeek_gui::app::App;
 
@@ -89,6 +89,20 @@ impl Backend for FakeBackend {
 
     fn delays(&self, _topic: &str) -> RosPeekResult<Vec<(u64, f64)>> {
         Ok((0..COUNT).map(|i| (to_timestamp(i), 0.25)).collect())
+    }
+
+    fn find(&self, topic: &str, filter: &Filter) -> RosPeekResult<Vec<(u64, usize)>> {
+        let schemas = self.schemas(TYPE_NAME)?;
+        let matcher = filter.compile(&schemas)?;
+        let mut decoder = CdrDecoder::from_schemas(&schemas);
+        let messages = self.read_messages(topic, None, COUNT, None)?;
+        let mut found = Vec::new();
+        for (offset, message) in messages.iter().enumerate() {
+            if matcher.is_match(&decoder.reset(&message.data).decode(schemas.root())?) {
+                found.push((message.timestamp, offset));
+            }
+        }
+        Ok(found)
     }
 
     fn timestamps(&self) -> RosPeekResult<HashMap<String, Vec<u64>>> {
@@ -417,4 +431,67 @@ fn test_plot_delay() {
     wait_for(&mut harness, "#3 ");
     click(&mut harness, "⏱ Delay");
     wait_for(&mut harness, "⏺ /foo/data delay [s]");
+}
+
+/// Types the condition to jump to messages, after the text that is already in the input.
+fn type_condition(harness: &mut AppHarness, condition: &str) {
+    // inputs are the topic filter, the search for fields, and the condition
+    let input = |harness: &AppHarness, act: &dyn Fn(egui_kittest::Node)| {
+        let mut inputs = harness.get_all_by_role(egui::accesskit::Role::TextInput);
+        act(inputs.nth(2).unwrap());
+    };
+    input(harness, &|node| node.focus());
+    harness.step();
+    input(harness, &|node| node.type_text(condition));
+    harness.step();
+}
+
+/// Finds messages that match the condition.
+fn find(harness: &mut AppHarness, condition: &str) {
+    type_condition(harness, "");
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    harness.step();
+    type_condition(harness, condition);
+    harness.key_press(egui::Key::Enter);
+    harness.step();
+}
+
+#[test]
+fn test_jump() {
+    let mut harness = open("test.mcap");
+    wait_for(&mut harness, "foo/");
+    click(&mut harness, "foo/");
+    wait_for(&mut harness, "data");
+    click(&mut harness, "data");
+    wait_for(&mut harness, "#3 ");
+    wait_for(&mut harness, "0.000 / 1.000 s");
+
+    // jump to the first match, which is in another page
+    find(&mut harness, "value >= 248");
+    wait_for(&mut harness, "1 / 2 matches");
+    wait_for(&mut harness, "#248 ");
+    wait_for(&mut harness, "0.992 / 1.000 s");
+
+    click(&mut harness, "Next match");
+    wait_for(&mut harness, "2 / 2 matches");
+    wait_for(&mut harness, "#249 ");
+    harness.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::F3);
+    wait_for(&mut harness, "1 / 2 matches");
+    harness.key_press(egui::Key::F3);
+    wait_for(&mut harness, "2 / 2 matches");
+
+    // the condition is kept when the selected topic is clicked again
+    click(&mut harness, "data");
+    wait_for(&mut harness, "2 / 2 matches");
+    // the active condition is shown while another one is being input
+    type_condition(&mut harness, "0");
+    wait_for(&mut harness, "of value >= 248");
+
+    find(&mut harness, "foo == 1");
+    wait_for(&mut harness, "Field not found: foo");
+    find(&mut harness, "value > 250");
+    wait_for(&mut harness, "no matches");
+    find(&mut harness, " ");
+    harness.step();
+    assert!(harness.query_by_label("Next match").is_none());
 }

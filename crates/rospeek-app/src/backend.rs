@@ -2,8 +2,8 @@ use std::{collections::HashMap, fs, path::Path, sync::Mutex};
 
 use anyhow::bail;
 use rospeek_core::{
-    BagReader, BagStats, ExportFormat, MessageInfo, Query, RawMessage, RosPeekResult, SchemaSet,
-    Stamp, Topic, export_topic, try_decode_series,
+    BagReader, BagStats, ExportFormat, Filter, MessageInfo, Query, RawMessage, RosPeekResult,
+    SchemaSet, Stamp, Topic, export_topic, try_decode_series, try_find_messages,
 };
 use rospeek_db3::Db3Reader;
 use rospeek_mcap::McapReader;
@@ -41,6 +41,10 @@ pub trait Backend: Send + Sync {
     /// Reads the delay of all messages in seconds, which is from the stamp to the recorded time, into
     /// pairs of the timestamp and the delay. Messages whose stamps are not set are skipped.
     fn delays(&self, topic: &str) -> RosPeekResult<Vec<(u64, f64)>>;
+
+    /// Finds messages that match the condition, and returns their timestamps and offsets in the order
+    /// of time and then the offset.
+    fn find(&self, topic: &str, filter: &Filter) -> RosPeekResult<Vec<(u64, usize)>>;
 
     /// Reads timestamps of all messages by the topic name, in the same order as messages.
     fn timestamps(&self) -> RosPeekResult<HashMap<String, Vec<u64>>>;
@@ -109,6 +113,10 @@ impl Backend for ReaderBackend {
             SchemaSet::load(reader.as_ref(), &topic.type_name)?;
         }
         to_delays(infos)
+    }
+
+    fn find(&self, topic: &str, filter: &Filter) -> RosPeekResult<Vec<(u64, usize)>> {
+        try_find_messages(self.inner.lock().unwrap().as_ref(), topic, filter)
     }
 
     fn timestamps(&self) -> RosPeekResult<HashMap<String, Vec<u64>>> {

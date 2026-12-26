@@ -13,8 +13,8 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::{Terminal, backend::TestBackend};
 use rospeek_app::backend::Backend;
 use rospeek_core::{
-    BagStats, DefinitionEncoding, ExportFormat, MessageDefinition, RawMessage, RosPeekResult,
-    SchemaSet, StorageType, Topic,
+    BagStats, CdrDecoder, DefinitionEncoding, ExportFormat, Filter, MessageDefinition, RawMessage,
+    RosPeekResult, SchemaSet, StorageType, Topic,
 };
 use rospeek_tui::app::App;
 
@@ -99,6 +99,20 @@ impl Backend for FakeBackend {
 
     fn delays(&self, _topic: &str) -> RosPeekResult<Vec<(u64, f64)>> {
         Ok((0..COUNT as u64).map(|i| (i * 4_000_000, 0.25)).collect())
+    }
+
+    fn find(&self, topic: &str, filter: &Filter) -> RosPeekResult<Vec<(u64, usize)>> {
+        let schemas = self.schemas("foo_msgs/msg/Data")?;
+        let matcher = filter.compile(&schemas)?;
+        let mut decoder = CdrDecoder::from_schemas(&schemas);
+        let messages = self.read_messages(topic, None, COUNT, None)?;
+        let mut found = Vec::new();
+        for (offset, message) in messages.iter().enumerate() {
+            if matcher.is_match(&decoder.reset(&message.data).decode(schemas.root())?) {
+                found.push((message.timestamp, offset));
+            }
+        }
+        Ok(found)
     }
 
     fn timestamps(&self) -> RosPeekResult<HashMap<String, Vec<u64>>> {
@@ -463,4 +477,69 @@ fn test_plot_delay() {
     harness.wait_for("qui_msgs/msg/Data");
     harness.press(KeyCode::Char('D'));
     harness.wait_for("● delay [s]  0.25  /quiet");
+}
+
+#[test]
+fn test_jump() {
+    let mut harness = Harness::open_messages();
+    harness.press(KeyCode::Char('m'));
+    harness.assert_shown("Press w to input a condition first");
+
+    // jump to the first match, which is in another page
+    harness.press(KeyCode::Char('w'));
+    harness.type_text("value >= 248");
+    harness.assert_shown("value >= 248█");
+    harness.press(KeyCode::Enter);
+    harness.wait_for("(1 / 2 matches) value >= 248");
+    // the last message of the previous page is not a match
+    harness.assert_not_shown("#99 ");
+    harness.wait_for("▾ #248 ");
+    harness.assert_shown("0.992 / 1.000 s");
+
+    harness.press(KeyCode::Char('m'));
+    harness.assert_shown("2 / 2 matches");
+    harness.assert_shown("#249 ");
+    harness.press(KeyCode::Char('m'));
+    harness.assert_shown("No more matches after this");
+    harness.assert_shown("#249 ");
+    harness.press(KeyCode::Char('M'));
+    harness.assert_shown("1 / 2 matches");
+    harness.press(KeyCode::Char('M'));
+    harness.assert_shown("No more matches before this");
+
+    // the condition can be fixed
+    harness.press(KeyCode::Char('w'));
+    harness.press(KeyCode::Char('0'));
+    harness.press(KeyCode::Enter);
+    harness.wait_for("(no matches) value >= 2480");
+    harness.press(KeyCode::Char('w'));
+    harness
+        .app
+        .handle_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+    harness.type_text("foo == 1");
+    harness.press(KeyCode::Enter);
+    harness.wait_for("Field not found: foo");
+    // the error is not shown as the one of the prompt for the export
+    harness.press(KeyCode::Char('w'));
+    harness.press(KeyCode::Char('0'));
+    harness.press(KeyCode::Enter);
+    harness.press(KeyCode::Char('e'));
+    harness.wait_for("(failed) foo == 10");
+    harness.assert_shown("Export to (.json or .csv)");
+    harness.press(KeyCode::Esc);
+    harness.press(KeyCode::Char('m'));
+    harness.assert_shown("Field not found: foo");
+    harness.press(KeyCode::Char('w'));
+    for _ in 0.."foo == 10".len() {
+        harness.press(KeyCode::Backspace);
+    }
+    harness.press(KeyCode::Enter);
+    harness.assert_not_shown("foo == 1");
+
+    // the end of the input is visible even if it is long
+    harness.press(KeyCode::Char('w'));
+    harness.assert_shown("e.g. status.level >= 1");
+    harness.type_text(&"a".repeat(100));
+    harness.type_text(" >= 5");
+    harness.assert_shown("a >= 5█");
 }

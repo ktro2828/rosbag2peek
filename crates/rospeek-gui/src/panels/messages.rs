@@ -1,5 +1,5 @@
 use egui::{
-    Button, ComboBox, RichText, ScrollArea, Spinner, TextEdit, Ui,
+    Button, ComboBox, Key, RichText, ScrollArea, Spinner, TextEdit, Ui,
     collapsing_header::CollapsingState,
 };
 use rospeek_app::{
@@ -32,17 +32,34 @@ pub struct ViewOptions {
     pub follow: bool,
     /// Whether the timeline is available.
     pub can_follow: bool,
+    /// Input of the condition to jump to messages, which is cleared when the topic is changed.
+    pub condition: String,
 }
 
 /// Operation requested by the user.
 pub enum Action {
-    LoadPage { offset: usize, limit: usize },
+    LoadPage {
+        offset: usize,
+        limit: usize,
+    },
     Export(ExportFormat),
     Plot(SeriesSource),
+    /// Find messages that match the condition, or clear the current one if it is empty.
+    Find(String),
+    /// Jump to the next match if it is true, or the previous one.
+    Jump(bool),
 }
 
 /// Shows messages and returns the requested operation.
-pub fn show(ui: &mut Ui, selection: &mut Selection, options: &mut ViewOptions) -> Option<Action> {
+///
+/// # Arguments
+/// * `current` - Timestamp and offset of the message at the cursor of the timeline.
+pub fn show(
+    ui: &mut Ui,
+    selection: &mut Selection,
+    options: &mut ViewOptions,
+    current: Option<(u64, usize)>,
+) -> Option<Action> {
     let topic = &selection.topic;
     ui.horizontal(|ui| {
         ui.add(egui::Label::new(RichText::new(&topic.name).heading().strong()).truncate());
@@ -57,6 +74,7 @@ pub fn show(ui: &mut Ui, selection: &mut Selection, options: &mut ViewOptions) -
     ui.add_space(4.0);
 
     let mut action = show_toolbar(ui, selection, options);
+    action = action.or(show_condition(ui, selection, options, current));
     ui.separator();
 
     let Some(page) = &selection.page else {
@@ -68,9 +86,23 @@ pub fn show(ui: &mut Ui, selection: &mut Selection, options: &mut ViewOptions) -
             ui.weak("No messages.");
         }
         Ok(messages) => {
+            let index = selection.current_index();
+            let is_before_first = selection.current.is_none();
             let decoded = &mut selection.decoded;
             let path = if options.follow {
-                show_current(ui, page, messages, decoded, options, selection.current)
+                match index.map(|index| (index, &messages[index])) {
+                    Some((index, message)) => {
+                        show_current(ui, page, message, index, decoded, options)
+                    }
+                    None if is_before_first => {
+                        ui.weak("No message has been recorded yet at this time.");
+                        None
+                    }
+                    None => {
+                        ui.weak("Loading the message...");
+                        None
+                    }
+                }
             } else {
                 show_messages(ui, page, messages, decoded, options)
             };
@@ -187,6 +219,64 @@ fn show_toolbar(ui: &mut Ui, selection: &Selection, options: &mut ViewOptions) -
     action
 }
 
+/// Shows the condition to jump to messages.
+fn show_condition(
+    ui: &mut Ui,
+    selection: &Selection,
+    options: &mut ViewOptions,
+    current: Option<(u64, usize)>,
+) -> Option<Action> {
+    let mut action = None;
+    ui.horizontal_wrapped(|ui| {
+        ui.add_enabled_ui(options.can_follow, |ui| {
+            let input = ui
+                .add(
+                    TextEdit::singleline(&mut options.condition)
+                        .hint_text("Jump to messages where, e.g. status.level >= 1")
+                        .desired_width(300.0),
+                )
+                .on_hover_text("Press Enter to find messages that match the condition")
+                .on_disabled_hover_text("The timeline is not available");
+            if input.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                action = Some(Action::Find(options.condition.clone()));
+            }
+        });
+
+        let Some(matches) = &selection.matches else {
+            return;
+        };
+        for (text, hint, forward) in [
+            ("Previous match", "Shift+F3", false),
+            ("Next match", "F3", true),
+        ] {
+            let enabled = matches.neighbor(current, forward).is_some();
+            if ui
+                .add_enabled(enabled, Button::new(text))
+                .on_hover_text(hint)
+                .clicked()
+            {
+                action = Some(Action::Jump(forward));
+            }
+        }
+        match &matches.found {
+            None => {
+                ui.spinner();
+            }
+            Some(Err(e)) => {
+                ui.colored_label(ui.visuals().error_fg_color, e);
+            }
+            Some(Ok(_)) => {
+                ui.label(matches.summary(current));
+                // the input is edited, but Enter is not pressed yet
+                if options.condition != matches.condition {
+                    ui.weak(format!("of {}", matches.condition));
+                }
+            }
+        }
+    });
+    action
+}
+
 /// Shows messages and returns the path of the field to plot.
 fn show_messages(
     ui: &mut Ui,
@@ -234,22 +324,13 @@ fn show_messages(
 fn show_current(
     ui: &mut Ui,
     page: &Page,
-    messages: &[RawMessage],
+    message: &RawMessage,
+    i: usize,
     decoded: &mut DecodedMessages,
     options: &ViewOptions,
-    current: Option<usize>,
 ) -> Option<String> {
-    let Some(current) = current else {
-        ui.weak("No message has been recorded yet at this time.");
-        return None;
-    };
     show_schema_error(ui, page, options);
 
-    // show the nearest one while the page is loading, instead of flickering
-    let i = current
-        .saturating_sub(page.request.offset)
-        .min(messages.len() - 1);
-    let message = &messages[i];
     // others will not be shown again soon
     decoded.keep_only(i);
 

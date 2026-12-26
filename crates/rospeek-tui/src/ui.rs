@@ -37,7 +37,7 @@ const SERIES_COLORS: [Color; MAX_SERIES] = [
     Color::LightYellow,
 ];
 
-const KEYS: [(&str, &str); 21] = [
+const KEYS: [(&str, &str); 22] = [
     ("Tab", "Switch topics, messages and plots"),
     ("↑ ↓, j k", "Move the cursor"),
     ("PgUp PgDn, g G", "Scroll, or go to the top or the bottom"),
@@ -55,6 +55,7 @@ const KEYS: [(&str, &str); 21] = [
     ("Space", "Play or pause"),
     (", . < >", "Seek by 1 or 10 seconds"),
     ("[ ]", "Previous or next message of the topic"),
+    ("w, m M", "Input a condition, next or previous match"),
     ("s S", "Play faster or slower"),
     ("f", "Follow the timeline, or show the list"),
     ("t", "Show the timeline of all topics"),
@@ -91,7 +92,10 @@ pub fn draw<B: Backend>(app: &mut App<B>, frame: &mut Frame) {
     draw_topics(&mut app.topics, selected, topics_focused, frame, left);
 
     match &mut app.messages {
-        Some(messages) => draw_messages(messages, messages_focused, frame, right),
+        Some(messages) => {
+            let current = app.playback.current_message(&messages.selection.topic.name);
+            draw_messages(messages, current, messages_focused, frame, right);
+        }
         None => {
             let text = match (&app.open_error, &app.stats) {
                 (Some(e), _) => Span::raw(e.as_str()).red(),
@@ -212,7 +216,14 @@ fn draw_topics(
     );
 }
 
-fn draw_messages(list: &mut MessageList, focused: bool, frame: &mut Frame, area: Rect) {
+/// Draws messages, where `current` is the timestamp and the offset of the one at the cursor.
+fn draw_messages(
+    list: &mut MessageList,
+    current: Option<(u64, usize)>,
+    focused: bool,
+    frame: &mut Frame,
+    area: Rect,
+) {
     let selection = &list.selection;
     let total = selection.topic.count as usize;
     let request = &selection.request;
@@ -224,6 +235,10 @@ fn draw_messages(list: &mut MessageList, focused: bool, frame: &mut Frame, area:
     let mut title = vec![Span::raw(format!(" {} ", selection.topic.name))];
     if !list.query.is_empty() {
         title.push(format!("/{} ", list.query).yellow());
+    }
+    if let Some(matches) = &selection.matches {
+        let text = format!("({}) {} ", matches.summary(current), matches.condition);
+        title.push(text.yellow());
     }
     let mut position = format!(
         " {mode} · {} - {} / {} ",
@@ -244,6 +259,7 @@ fn draw_messages(list: &mut MessageList, focused: bool, frame: &mut Frame, area:
     let note = match selection.page.as_ref().map(|page| &page.messages) {
         Some(Err(e)) => Some(Span::raw(e.clone()).red()),
         Some(Ok(messages)) if messages.is_empty() => Some("No messages.".dim()),
+        _ if list.is_jumping() => Some("Loading the message...".dim()),
         _ if list.is_before_first() => Some("No message has been recorded yet at this time.".dim()),
         _ => None,
     };
@@ -605,6 +621,23 @@ fn draw_footer<B: Backend>(app: &App<B>, frame: &mut Frame, area: Rect) {
             Line::from(vec![
                 label.fg(ACCENT),
                 format!("{}█", app.search_text()).into(),
+            ])
+        }
+        (Some(Prompt::Condition(text)), _) => {
+            let label = " Jump to messages where: ";
+            // the end of the input is always visible
+            let width = (area.width as usize).saturating_sub(label.len() + 1);
+            let hidden = text.chars().count().saturating_sub(width);
+            let shown: String = text.chars().skip(hidden).collect();
+            let example = if text.is_empty() {
+                " e.g. status.level >= 1"
+            } else {
+                ""
+            };
+            Line::from(vec![
+                label.fg(ACCENT),
+                format!("{shown}█").into(),
+                example.dim(),
             ])
         }
         (Some(Prompt::Export { path, confirming }), _) => {
