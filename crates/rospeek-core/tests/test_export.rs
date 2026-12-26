@@ -2,25 +2,28 @@ use std::path::Path;
 
 use rospeek_core::{
     BagReader, BagStats, DefinitionEncoding, ExportFormat, MessageDefinition, Query, RawMessage,
-    RosPeekResult, StorageType, Topic, export_topic, try_decode_csv, try_decode_series,
-    try_find_messages,
+    RosPeekResult, StorageType, Topic, export_topic, try_decode_csv, try_decode_json,
+    try_decode_series, try_find_messages,
 };
 
 /// Reader with `/foo`, where the first message has an empty array and is newer than the second.
-struct FakeReader(BagStats);
+struct FakeReader(BagStats, &'static str);
 
 impl BagReader for FakeReader {
     fn open<P: AsRef<Path>>(path: P) -> RosPeekResult<Self> {
-        Ok(Self(BagStats {
-            path: path.as_ref().display().to_string(),
-            size_bytes: 0.0,
-            storage_type: StorageType::Mcap,
-            duration_sec: 0.0,
-            start_time: String::new(),
-            end_time: String::new(),
-            start_ns: 0,
-            end_ns: 0,
-        }))
+        Ok(Self(
+            BagStats {
+                path: path.as_ref().display().to_string(),
+                size_bytes: 0.0,
+                storage_type: StorageType::Mcap,
+                duration_sec: 0.0,
+                start_time: String::new(),
+                end_time: String::new(),
+                start_ns: 0,
+                end_ns: 0,
+            },
+            "uint8[] a\nuint8 b",
+        ))
     }
 
     fn stats(&self) -> &BagStats {
@@ -42,7 +45,7 @@ impl BagReader for FakeReader {
         Ok(Some(MessageDefinition {
             type_name: type_name.to_string(),
             encoding: DefinitionEncoding::Ros2Msg,
-            text: "uint8[] a\nuint8 b".to_string(),
+            text: self.1.to_string(),
         }))
     }
 
@@ -266,4 +269,52 @@ fn test_export_csv_without_messages() {
         assert_eq!(count, 0);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), expected);
     }
+}
+
+#[test]
+fn test_log_time() {
+    let reader = FakeReader::open("").unwrap();
+    let mut query = Query {
+        log_time: true,
+        ..Default::default()
+    };
+    // it is the first column, not in the alphabetical order
+    let (columns, rows) = try_decode_csv(&reader, "/foo", &query).unwrap();
+    assert_eq!(columns, ["log_time", "a", "b"]);
+    assert_eq!(rows, [["20", "", "7"], ["10", "[1,2]", "8"]]);
+    assert_eq!(
+        try_decode_json(&reader, "/foo", &query).unwrap()[1],
+        serde_json::json!({"a": [1, 2], "b": 8, "log_time": 10})
+    );
+
+    query.fields = vec!["b".parse().unwrap()];
+    query.filters = vec!["b == 8".parse().unwrap()];
+    let (columns, rows) = try_decode_csv(&reader, "/foo", &query).unwrap();
+    assert_eq!(columns, ["log_time", "b"]);
+    assert_eq!(rows, [["10", "8"]]);
+    assert_eq!(
+        try_decode_json(&reader, "/foo", &query).unwrap(),
+        [serde_json::json!({"b": 8, "log_time": 10})]
+    );
+
+    // a field of the message must not be overwritten
+    let mut reader = FakeReader::open("").unwrap();
+    reader.1 = "uint8[] log_time\nuint8 b";
+    for (fields, expected) in [
+        (&[][..], None),
+        (&["log_time"], None),
+        (&["b"], Some(vec!["log_time", "b"])),
+        (&["log_time[0]"], Some(vec!["log_time", "log_time[0]"])),
+    ] {
+        query.fields = fields.iter().map(|it| it.parse().unwrap()).collect();
+        match (try_decode_csv(&reader, "/foo", &query), expected) {
+            (Ok((columns, _)), Some(expected)) => assert_eq!(columns, expected),
+            (Err(e), None) => assert!(e.to_string().contains("Foo has log_time"), "{e}"),
+            (result, _) => panic!("{fields:?}: {result:?}"),
+        }
+    }
+    query.log_time = false;
+    query.fields.clear();
+    let (columns, _) = try_decode_csv(&reader, "/foo", &query).unwrap();
+    assert_eq!(columns, ["b", "log_time"]);
 }

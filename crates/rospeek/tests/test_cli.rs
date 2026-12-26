@@ -149,6 +149,12 @@ fn test_dump_fields() {
     assert!(fs::read_to_string(&csv).unwrap().starts_with("data\n"));
     fs::remove_file(&csv).unwrap();
 
+    let output = run(&[&args[..], &["data", "--log-time"]].concat(), dir.path());
+    assert_eq!(output.status.code(), Some(0));
+    let text = fs::read_to_string(&csv).unwrap();
+    assert!(text.starts_with("log_time,data\n1,"), "{text}");
+    fs::remove_file(&csv).unwrap();
+
     let output = run(&[&args[..], &["data,dat"]].concat(), dir.path());
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(

@@ -82,6 +82,12 @@ pub(crate) enum Command {
         fields: Vec<FieldPath>,
 
         #[arg(
+            long,
+            help = "Add the time when messages were recorded in nanoseconds as `log_time`"
+        )]
+        log_time: bool,
+
+        #[arg(
             long = "where",
             value_name = "CONDITION",
             help = "Dump only messages that match (e.g. \"status.level >= 1\"), which can be repeated to match all"

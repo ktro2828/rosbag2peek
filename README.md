@@ -134,6 +134,9 @@ rospeek dump <BAG> -t /foo/bar -f csv
 # Dump only some fields, whose columns are in this order
 rospeek dump <BAG> -t /odom -f csv --fields header.stamp,pose.pose.position.x,twist.twist.linear.x
 
+# Add the recorded time in nanoseconds as `log_time`, which is the first column of CSV
+rospeek dump <BAG> -t /cmd_vel -f csv --log-time
+
 # Dump only messages that match all conditions
 rospeek dump <BAG> -t /diagnostics --where "status.level >= 1" --where "status.name == motor"
 

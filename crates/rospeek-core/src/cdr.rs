@@ -21,6 +21,9 @@ const ZSTD_MAGIC: [u8; 4] = [0x28, 0xb5, 0x2f, 0xfd];
 const MIN_CHUNK: usize = 64;
 const MAX_CHUNK: usize = 1024;
 
+/// Name of the recorded time in decoded messages.
+const LOG_TIME: &str = "log_time";
+
 #[derive(Debug)]
 enum Endianness {
     Little, // Little-endian 0x01
@@ -410,6 +413,9 @@ fn find_topic(reader: &dyn BagReader, topic: &str) -> RosPeekResult<Topic> {
 pub struct Query {
     /// Fields to keep, or empty to keep whole messages.
     pub fields: Vec<FieldPath>,
+    /// Whether to add the time when messages were recorded as `log_time`, which is
+    /// [`RawMessage::timestamp`](crate::RawMessage::timestamp).
+    pub log_time: bool,
     /// Conditions that messages must match all of.
     pub filters: Vec<Filter>,
     /// The start time to decode messages from.
@@ -422,17 +428,32 @@ pub struct Query {
     pub offset: Option<usize>,
 }
 
-/// Decodes messages of a topic in parallel, and converts each of them.
+/// Decodes messages of a topic in parallel, and converts each of them with its timestamp.
 fn decode_messages<T: Send>(
     reader: &dyn BagReader,
     topic: &str,
     query: &Query,
-    convert: impl Fn(Value) -> RosPeekResult<T> + Sync,
+    convert: impl Fn(u64, Value) -> RosPeekResult<T> + Sync,
 ) -> RosPeekResult<Vec<T>> {
     let topic_info = find_topic(reader, topic)?;
     let schemas = SchemaSet::load(reader, &topic_info.type_name)?;
     for field in &query.fields {
         field.validate(&schemas)?;
+    }
+    if query.log_time {
+        // only the exact name is overwritten, unlike `log_time.sec`
+        let root = schemas.root();
+        let is_used = if query.fields.is_empty() {
+            root.fields.iter().any(|field| field.name == LOG_TIME)
+        } else {
+            query.fields.iter().any(|it| it.to_string() == LOG_TIME)
+        };
+        if is_used {
+            bail!(
+                "The recorded time cannot be added, because {} has {LOG_TIME}",
+                root.type_name
+            );
+        }
     }
     let matchers = query
         .filters
@@ -468,7 +489,7 @@ fn decode_messages<T: Send>(
                 |decoder, msg| {
                     let message = decoder.reset(&msg.data).decode(schemas.root())?;
                     if matchers.iter().all(|matcher| matcher.is_match(&message)) {
-                        convert(message).map(Some)
+                        convert(msg.timestamp, message).map(Some)
                     } else {
                         Ok(None)
                     }
@@ -510,19 +531,23 @@ pub fn try_decode_json(
     topic: &str,
     query: &Query,
 ) -> RosPeekResult<Vec<serde_json::Value>> {
-    decode_messages(reader, topic, query, |message| {
-        if query.fields.is_empty() {
-            return Ok(message);
+    decode_messages(reader, topic, query, |timestamp, message| {
+        let mut output = if query.fields.is_empty() {
+            message
+        } else {
+            query
+                .fields
+                .iter()
+                .map(|field| {
+                    let value = field.select(&message).unwrap_or(Value::Null);
+                    (field.to_string(), value)
+                })
+                .collect()
+        };
+        if query.log_time {
+            output[LOG_TIME] = json!(timestamp);
         }
-        let selected: Map<_, _> = query
-            .fields
-            .iter()
-            .map(|field| {
-                let value = field.select(&message).unwrap_or(Value::Null);
-                (field.to_string(), value)
-            })
-            .collect();
-        Ok(Value::Object(selected))
+        Ok(output)
     })
 }
 
@@ -535,19 +560,21 @@ pub fn try_decode_json(
 ///
 /// # Returns
 /// A tuple containing the column names and rows of the decoded CSV. Columns are in the order of the
-/// given fields, or in the alphabetical order if whole messages are decoded.
+/// given fields, or in the alphabetical order if whole messages are decoded. The recorded time is the
+/// first one.
 pub fn try_decode_csv(
     reader: &dyn BagReader,
     topic: &str,
     query: &Query,
 ) -> RosPeekResult<(Vec<String>, Vec<Vec<String>>)> {
-    let objects = decode_messages(reader, topic, query, |message| {
-        if query.fields.is_empty() {
-            return message
-                .as_object()
-                .map_or_else(|| Ok(Map::new()), flatten_json);
+    let objects = decode_messages(reader, topic, query, |timestamp, message| {
+        let mut row = match message.as_object() {
+            Some(object) if query.fields.is_empty() => flatten_json(object)?,
+            _ => Map::new(),
+        };
+        if query.log_time {
+            row.insert(LOG_TIME.to_string(), json!(timestamp));
         }
-        let mut row = Map::new();
         for field in &query.fields {
             if let Some(value) = field.select(&message) {
                 // flattened one by one, because values of overlapping fields would be merged
@@ -558,12 +585,17 @@ pub fn try_decode_csv(
     })?;
 
     // messages can have different columns, because empty arrays are not included
-    let names: BTreeSet<_> = objects.iter().flat_map(|object| object.keys()).collect();
-    let columns = if query.fields.is_empty() {
+    let mut names: BTreeSet<_> = objects.iter().flat_map(|object| object.keys()).collect();
+    let mut columns = Vec::new();
+    if query.log_time {
+        names.retain(|name| *name != LOG_TIME);
+        columns.push(LOG_TIME.to_string());
+    }
+    columns.extend(if query.fields.is_empty() {
         names.into_iter().cloned().collect()
     } else {
         to_columns(&query.fields, &names)
-    };
+    });
     let rows = objects
         .iter()
         .map(|object| {
