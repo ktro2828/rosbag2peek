@@ -1,6 +1,7 @@
 mod check;
 mod command;
 mod dump;
+mod info;
 mod search;
 mod topic;
 
@@ -14,7 +15,6 @@ use rospeek_app::{
 use rospeek_core::{BagReader, BagTime, Query, RosPeekResult, SearchQuery};
 use std::{
     cmp::Reverse,
-    collections::BTreeMap,
     fmt::Display,
     io::{self, BufWriter, ErrorKind, Write},
     path::Path,
@@ -25,6 +25,7 @@ use crate::{
     check::write_report,
     command::{Command, DumpFormat, SortOrder},
     dump::dump,
+    info::Info,
     search::write_matches,
     topic::ensure_topic,
 };
@@ -92,37 +93,16 @@ fn main() -> ExitCode {
 
 fn run(command: Command) -> RosPeekResult<ExitCode> {
     match command {
-        Command::Info { bag } => {
-            let reader = open_bag(&bag)?;
-
-            let stats = reader.stats();
-            // group topics by namespace
-            let mut grouped: BTreeMap<String, Vec<_>> = BTreeMap::new();
-            for topic in reader.topics()? {
-                let key = topic
-                    .name
-                    .split("/")
-                    .find(|s| !s.is_empty())
-                    .map(|s| format!("/{s}"))
-                    .unwrap_or_else(|| "/".to_string());
-                grouped.entry(key).or_default().push(topic);
-            }
-
-            print(|out| {
-                writeln!(out, "{stats}")?;
-                writeln!(out, "Topic Information:")?;
-                for (_, mut topics) in grouped {
-                    // sort topics by topic name
-                    topics.sort_by(|a, b| a.name.cmp(&b.name));
-                    for topic in topics {
-                        writeln!(
-                            out,
-                            "   - Topic: {} | Type: {} | Count: {} | Serialization Format: {}",
-                            topic.name, topic.type_name, topic.count, topic.serialization_format
-                        )?;
-                    }
-                }
-                Ok(())
+        Command::Info {
+            bag,
+            filter,
+            sort,
+            json,
+        } => {
+            let info = Info::new(open_bag(&bag)?.as_ref(), filter.as_deref(), sort)?;
+            print(|out| match json {
+                true => info.write_json(out),
+                false => info.write_text(out),
             })?;
         }
         Command::Show {

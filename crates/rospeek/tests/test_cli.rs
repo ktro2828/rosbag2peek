@@ -86,7 +86,9 @@ fn assert_quiet_success(output: &Output) {
 fn test_info_with_closed_stdout() {
     let dir = tempfile::tempdir().unwrap();
     let bag = write_bag(dir.path());
-    assert_quiet_success(&run_with_closed_stdout(&["info", &bag], dir.path()));
+    for args in [&["info", &bag][..], &["info", &bag, "--json"]] {
+        assert_quiet_success(&run_with_closed_stdout(args, dir.path()));
+    }
 }
 
 #[test]
@@ -250,6 +252,111 @@ fn test_dump_output() {
         assert_eq!(dump(&["-o", path]), (1, String::new(), error));
     }
     assert_eq!(fs::read(dir.path().join("test.mcap")).unwrap(), bag);
+}
+
+#[test]
+fn test_info() {
+    let dir = tempfile::tempdir().unwrap();
+    write_logs(dir.path());
+    let info = |args: &[&str]| {
+        let output = run(&[&["info", "logs.mcap"], args].concat(), dir.path());
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+
+    let text = info(&[]);
+    let (overview, table) = text.split_once("\n\n").unwrap();
+    for line in [
+        "Path:      logs.mcap",
+        "Format:    MCAP",
+        "Start:     1970-01-01 00:00:00.000000001 UTC",
+        "End:       1970-01-01 00:00:00.000000005 UTC",
+        "Messages:  6",
+        "Topics:    4",
+    ] {
+        assert!(overview.lines().any(|it| it == line), "{overview}");
+    }
+    assert_eq!(
+        table,
+        "Topic           Count  Type\n\
+         /a                  2  std_msgs/msg/String\n\
+         /b                  2  std_msgs/msg/String\n\
+         /number             1  std_msgs/msg/UInt8\n\
+         /undefined          1  foo_msgs/msg/Foo\n"
+    );
+
+    let names = |args: &[&str]| {
+        let json = info(&[args, &["--json"]].concat());
+        let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        // the numbers are of the whole bag
+        assert_eq!(
+            (&value["message_count"], &value["topic_count"]),
+            (&6.into(), &4.into())
+        );
+        let topics = value["topics"].as_array().unwrap().iter();
+        topics
+            .map(|topic| topic["name"].as_str().unwrap().to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(names(&[]), ["/a", "/b", "/number", "/undefined"]);
+    assert_eq!(
+        names(&["--sort", "type"]),
+        ["/undefined", "/a", "/b", "/number"]
+    );
+    assert_eq!(
+        names(&["--sort", "count"]),
+        ["/a", "/b", "/number", "/undefined"]
+    );
+    // names and types are searched
+    assert_eq!(names(&["--filter", "UINT"]), ["/number"]);
+    assert_eq!(names(&["--filter", "/b"]), ["/b"]);
+    assert_eq!(names(&["--filter", "nothing"]), [""; 0]);
+    assert!(info(&["--filter", "string"]).contains("Topics:    2 of 4\n"));
+    assert!(info(&["--filter", "nothing"]).ends_with("Topics:    0 of 4\n"));
+}
+
+#[test]
+fn test_info_json() {
+    let dir = tempfile::tempdir().unwrap();
+    let bag = write_bag(dir.path());
+    let output = run(&["info", "test.mcap", "--json"], dir.path());
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        value,
+        serde_json::json!({
+            "path": "test.mcap",
+            "format": "mcap",
+            "size_bytes": fs::metadata(bag).unwrap().len(),
+            "duration_sec": 0.0,
+            "start_time": "1970-01-01T00:00:00.000000001Z",
+            "end_time": "1970-01-01T00:00:00.000000001Z",
+            "start_ns": 1,
+            "end_ns": 1,
+            "message_count": 1,
+            "topic_count": 1,
+            "topics": [{
+                "name": TOPIC,
+                "type": "std_msgs/msg/String",
+                "message_count": 1,
+                "serialization_format": "cdr",
+            }],
+        })
+    );
+
+    // times are unknown without messages
+    let path = dir.path().join("empty.mcap");
+    mcap::Writer::new(File::create(path).unwrap())
+        .unwrap()
+        .finish()
+        .unwrap();
+    let output = run(&["info", "empty.mcap", "--json"], dir.path());
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        (&value["start_time"], &value["start_ns"]),
+        (&().into(), &().into())
+    );
+    let output = run(&["info", "empty.mcap"], dir.path());
+    assert!(String::from_utf8_lossy(&output.stdout).contains("Start:     -\n"));
 }
 
 #[test]
