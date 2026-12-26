@@ -76,6 +76,11 @@ impl fmt::Display for FieldPath {
 impl FieldPath {
     /// Returns an error if messages of the schema never have the field.
     pub fn validate(&self, schemas: &SchemaSet) -> RosPeekResult<()> {
+        self.resolve(schemas).map(|_| ())
+    }
+
+    /// Returns the type of the field, or an error if messages of the schema never have it.
+    pub(crate) fn resolve(&self, schemas: &SchemaSet) -> RosPeekResult<FieldType> {
         let mut field_type = FieldType::Object(schemas.root().type_name.clone());
 
         for segment in &self.0 {
@@ -112,13 +117,34 @@ impl FieldPath {
                 }
             }
         }
-        Ok(())
+        Ok(field_type)
     }
 
     /// Returns the value of the field in a decoded message, or `None` if the array is shorter than
     /// the index. Elements of an array without an index are never skipped, but become null.
     pub fn select(&self, message: &Value) -> Option<Value> {
         select(message, &self.0)
+    }
+
+    /// Returns whether any value of the field satisfies the condition, including all elements of
+    /// arrays without an index.
+    pub(crate) fn any(&self, message: &Value, condition: &impl Fn(&Value) -> bool) -> bool {
+        any(message, &self.0, condition)
+    }
+}
+
+fn any(value: &Value, segments: &[Segment], condition: &impl Fn(&Value) -> bool) -> bool {
+    match (segments.split_first(), value) {
+        (None | Some((Segment::Name(_), _)), Value::Array(elements)) => elements
+            .iter()
+            .any(|element| any(element, segments, condition)),
+        (None, value) => condition(value),
+        (Some((Segment::Name(name), rest)), value) => {
+            value.get(name).is_some_and(|it| any(it, rest, condition))
+        }
+        (Some((Segment::Index(index), rest)), value) => {
+            value.get(index).is_some_and(|it| any(it, rest, condition))
+        }
     }
 }
 

@@ -89,7 +89,8 @@ impl Backend for ReaderBackend {
 
     fn export(&self, topic: &str, format: ExportFormat, path: &Path) -> RosPeekResult<()> {
         let reader = self.inner.lock().unwrap();
-        export_topic(reader.as_ref(), topic, format, path, &Query::default())
+        export_topic(reader.as_ref(), topic, format, path, &Query::default())?;
+        Ok(())
     }
 
     fn series(&self, topic: &str, path: &str) -> RosPeekResult<Vec<(u64, f64)>> {
