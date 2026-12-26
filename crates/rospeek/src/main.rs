@@ -6,6 +6,7 @@ mod search;
 mod show;
 mod topic;
 
+use anstream::AutoStream;
 use anyhow::{Context, ensure};
 use clap::Parser;
 use rospeek_app::{
@@ -41,7 +42,19 @@ struct Cli {
 
 /// Write into stdout, and finish quietly if the reader such as `head` closes it.
 fn print(write: impl FnOnce(&mut dyn Write) -> io::Result<()>) -> io::Result<()> {
-    let mut out = BufWriter::new(io::stdout().lock());
+    print_into(io::stdout().lock(), write)
+}
+
+/// Same as [`print`], but remove colors unless stdout is a terminal that supports them.
+fn print_colored(write: impl FnOnce(&mut dyn Write) -> io::Result<()>) -> io::Result<()> {
+    print_into(AutoStream::auto(io::stdout().lock()), write)
+}
+
+fn print_into(
+    out: impl Write,
+    write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
+) -> io::Result<()> {
+    let mut out = BufWriter::new(out);
     match write(&mut out).and_then(|()| out.flush()) {
         Err(e) if e.kind() == ErrorKind::BrokenPipe => Ok(()),
         result => result,
@@ -234,7 +247,7 @@ fn run(command: Command) -> RosPeekResult<ExitCode> {
             if matches!(sort, SortOrder::Size) {
                 report.topics.sort_by_key(|topic| Reverse(topic.size));
             }
-            print(|out| write_report(out, &report, with_delay))?;
+            print_colored(|out| write_report(out, &report, with_delay))?;
             if report.has_problems() {
                 return Ok(ExitCode::FAILURE);
             }
