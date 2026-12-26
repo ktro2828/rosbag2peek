@@ -30,6 +30,8 @@ repos:
     rev: v3.15.0
     hooks:
       - id: markdown-link-check
+        # new pages do not exist until they are published
+        args: ["--config", ".markdown-link-check.json"]
 
   - repo: https://github.com/doublify/pre-commit-rust
     rev: v1.0

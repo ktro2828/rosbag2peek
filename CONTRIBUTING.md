@@ -55,7 +55,7 @@ pre-commit run --all-files
 | [`rospeek-db3`](./crates/rospeek-db3)   | Reader of `.db3`                                   |
 
 - Put logic that both the TUI and GUI need into `rospeek-app`, instead of writing it twice
-- See [docs/cdr.md](./docs/cdr.md) for how messages are encoded
+- See [CDR](./docs/reference/cdr.md) for how messages are encoded
 
 ### Tests
 
@@ -63,10 +63,20 @@ pre-commit run --all-files
 - Create bags in the test with dummy data, instead of committing recorded ones
 - Attach a screenshot if you change how the TUI or GUI looks
 
+### Documentation
+
+The [documentation](https://ktro2828.github.io/rosbag2peek/) is made from [docs](./docs) by [Zensical](https://zensical.org). Preview it at <http://localhost:8000> with [uv](https://docs.astral.sh/uv/):
+
+```bash
+uvx zensical@0.1.8 serve
+```
+
+Keep the README short, and put details into `docs`. Broken links between pages fail the checks.
+
 ## 🚀 Pull requests
 
 1. Create a branch from `main`
-2. Keep each pull request to one topic, and update the README if the usage changes
+2. Keep each pull request to one topic, and update the [documentation](#documentation) if the usage changes
 3. Describe what changes and why, and how you tested it
 4. Make sure that the checks pass
 

@@ -1,0 +1,79 @@
+[project]
+site_name = "rospeek"
+site_url = "https://ktro2828.github.io/rosbag2peek/"
+site_description = "Fast, cross-platform analyzer of ROS 2 bags (.mcap and .db3)"
+repo_url = "https://github.com/ktro2828/rosbag2peek"
+repo_name = "ktro2828/rosbag2peek"
+edit_uri = "edit/main/docs/"
+extra_css = ["stylesheets/extra.css"]
+nav = [
+  { "Home" = "index.md" },
+  { "Getting started" = "getting-started.md" },
+  { "Guide" = [
+    { "Inspect a bag" = "guide/inspect.md" },
+    { "Export messages" = "guide/export.md" },
+    { "Search for a text" = "guide/search.md" },
+    { "Check the health" = "guide/check.md" },
+    { "Terminal (TUI)" = "guide/tui.md" },
+    { "Desktop (GUI)" = "guide/gui.md" },
+  ] },
+  { "Reference" = [
+    { "Commands" = "reference/cli.md" },
+    { "Fields, conditions and time" = "reference/fields-conditions-time.md" },
+    { "Limitations" = "reference/limitations.md" },
+    { "Benchmark" = "reference/benchmark.md" },
+    { "CDR format" = "reference/cdr.md" },
+  ] },
+  { "Contributing" = "https://github.com/ktro2828/rosbag2peek/blob/main/CONTRIBUTING.md" },
+]
+
+[project.theme]
+logo = "assets/logo.png"
+favicon = "assets/logo.png"
+language = "en"
+features = [
+  "content.action.edit",
+  "content.code.copy",
+  "navigation.footer",
+  "navigation.instant",
+  "navigation.path",
+  "navigation.sections",
+  "navigation.top",
+  "navigation.tracking",
+  "search.highlight",
+]
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme)"
+primary = "deep-purple"
+accent = "deep-purple"
+toggle.icon = "lucide/sun-moon"
+toggle.name = "Switch to light mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: light)"
+scheme = "default"
+primary = "deep-purple"
+accent = "deep-purple"
+toggle.icon = "lucide/sun"
+toggle.name = "Switch to dark mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: dark)"
+scheme = "slate"
+primary = "deep-purple"
+accent = "deep-purple"
+toggle.icon = "lucide/moon"
+toggle.name = "Switch to system preference"
+
+[project.markdown_extensions]
+admonition = {}
+attr_list = {}
+md_in_html = {}
+tables = {}
+toc.permalink = true
+pymdownx.highlight.pygments_lang_class = true
+pymdownx.inlinehilite = {}
+# notes in the syntax of GitHub, such as `> [!NOTE]`
+pymdownx.quotes.callouts = true
+pymdownx.superfences = {}
