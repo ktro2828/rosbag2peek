@@ -1,0 +1,83 @@
+# labels of pull requests, which follow the title and the changed files
+sync-labels: true
+autolabeler:
+  - label: breaking
+    title: ['/^\w+(\([^)]*\))?!:/']
+  - label: enhancement
+    title: ['/^feat(\([^)]*\))?!?:/']
+  - label: bug
+    title: ['/^fix(\([^)]*\))?!?:/']
+  - label: performance
+    title: ['/^perf(\([^)]*\))?!?:/']
+  - label: documentation
+    title: ['/^docs(\([^)]*\))?!?:/']
+  - label: maintenance
+    title: ['/^(refactor|test|ci|build|style)(\([^)]*\))?!?:/']
+  - label: cli
+    files: ["crates/rospeek/**"]
+  - label: app
+    files: ["crates/rospeek-app/**"]
+  - label: tui
+    files: ["crates/rospeek-tui/**"]
+  - label: gui
+    files: ["crates/rospeek-gui/**"]
+  - label: core
+    files: ["crates/rospeek-core/**"]
+  - label: mcap
+    files: ["crates/rospeek-mcap/**"]
+  - label: db3
+    files: ["crates/rospeek-db3/**"]
+
+# draft of the next release, which follows the titles instead of the labels, except for `skip-changelog`
+name-template: "v$RESOLVED_VERSION"
+tag-template: "v$RESOLVED_VERSION"
+categories:
+  - type: pre-exclude
+    when:
+      - label: skip-changelog
+      - conventional:
+          types: [refactor, test, ci, build, style]
+          breaking: false
+  # breaking changes increment the minor version until 1.0.0
+  - title: 💥 Breaking Changes
+    semver-increment: minor
+    exclusive: true
+    when:
+      conventional:
+        breaking: true
+  - title: 🚀 Features
+    semver-increment: minor
+    when:
+      conventional:
+        type: feat
+  - title: 🐛 Bug Fixes
+    when:
+      conventional:
+        type: fix
+  - title: ⚡ Performance
+    when:
+      conventional:
+        type: perf
+  - title: 📝 Documentation
+    when:
+      conventional:
+        type: docs
+  - title: 🧰 Other Changes
+
+sort-direction: ascending
+# "feat(cli): add ..." to "Add ..."
+replacers:
+  - target: change-title
+    search: '/^\w+(?:\([^)]*\))?!?: (.*)$/'
+    replace: '\u$1'
+change-template: "- $CHANGE_TITLE ($CHANGE_REFERENCE)"
+template: |
+  $CHANGES
+
+  ## 📦 Installation
+
+  ```bash
+  cargo install rospeek
+  ```
+
+  **Full Changelog**: https://github.com/$OWNER/$REPOSITORY/compare/$PREVIOUS_TAG...$RESOLVED_TAG
