@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, fs, fs::File, path::Path};
+use std::{collections::BTreeMap, fs, fs::File, ops::ControlFlow, path::Path};
 
 use mcap::records::MessageHeader;
 use rospeek_app::backend::create_reader;
@@ -192,4 +192,59 @@ fn test_compressed_file() {
     write_metadata(dir.path(), &["foo_0.mcap.zstd"]);
     let error = to_error(create_reader(dir.path()));
     assert!(error.contains("`zstd -d <FILE> -o <OUTPUT>`"), "{error}");
+}
+
+/// Visits messages up to the limit, and returns pairs of the topic and the time.
+fn visit(
+    reader: &dyn BagReader,
+    topics: &[&str],
+    since: Option<u64>,
+    until: Option<u64>,
+    limit: usize,
+) -> Vec<(String, u64)> {
+    let mut visited = Vec::new();
+    let flow = reader
+        .visit_messages(topics, since, until, &mut |topic, time, _| {
+            visited.push((topic.to_string(), time));
+            if visited.len() == limit {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            }
+        })
+        .unwrap();
+    assert_eq!(flow.is_break(), visited.len() == limit);
+    visited
+}
+
+#[test]
+fn test_visit_messages() {
+    let dir = tempfile::tempdir().unwrap();
+    write_split_bag(dir.path());
+    let reader = create_reader(dir.path()).unwrap();
+    let reader = reader.as_ref();
+
+    let visited = visit(reader, &["/a", "/b"], Some(2), Some(4), 9);
+    assert_eq!(
+        visited,
+        [
+            ("/a".to_string(), 2),
+            ("/b".to_string(), 3),
+            ("/a".to_string(), 3),
+            ("/a".to_string(), 4)
+        ]
+    );
+    // files out of the range are skipped, but not the ones partially in it
+    for since in 0..=6 {
+        for until in 0..=6 {
+            let expected: Vec<_> = (since.max(1)..=until.min(5))
+                .map(|time| ("/a".to_string(), time))
+                .collect();
+            let visited = visit(reader, &["/a"], Some(since), Some(until), 9);
+            assert_eq!(visited, expected, "{since} {until}");
+        }
+    }
+    // the next files are not read after stopping
+    let visited = visit(reader, &["/a"], None, None, 1);
+    assert_eq!(visited, [("/a".to_string(), 1)]);
 }

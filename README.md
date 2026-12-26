@@ -83,6 +83,7 @@ cargo install --path crates/rospeek
 | [`rospeek info`](#-bag-overview)      | Show the overview of a bag and list topics       |
 | [`rospeek show`](#-message-list)      | List the timestamp and size of messages          |
 | [`rospeek dump`](#-decode-and-export) | Decode messages and dump them into JSON or CSV   |
+| [`rospeek search`](#-search)          | Search string fields of all topics for a text    |
 | [`rospeek check`](#-health-check)     | Check the rate and size of topics, and find gaps |
 | [`rospeek tui`](#-tui)                | Browse a bag in the terminal                     |
 | [`rospeek gui`](#-gui)                | Browse a bag in the GUI application              |
@@ -166,6 +167,29 @@ In JSON, each message becomes an object with these paths as the keys. If an arra
 - A condition on an array, such as `status.level >= 1`, matches if any element does. Each condition is checked separately, so different elements can match them
 - NaN and infinity never match, since they are decoded as `null`
 - `--offset` and `--limit` count only the messages that match
+
+### 🔍 Search
+
+```console
+$ rospeek search robot_demo motor --limit 2
+1767258000134944980 /diagnostics status[0].name: motor_driver
+1767258001001747075 /diagnostics status[0].name: motor_driver
+```
+
+Each line is the time when the message was recorded in nanoseconds, the topic, and the field with its value, in the order of recording. The time can be passed to `--since` and `--until`, and the field to `--fields` and `--where`.
+
+```bash
+# Search only some topics
+rospeek search <BAG> "timed out" -t /rosout -t /diagnostics
+
+# Search messages between two timestamps in nanoseconds
+rospeek search <BAG> motor --since 1640995200000000000 --until 1640995260000000000
+```
+
+- All string fields are searched, but not numbers. Use [`dump --where`](#-decode-and-export) for them
+- The case of ASCII letters is ignored
+- Long values are cut around the text
+- Topics that cannot be decoded are reported as warnings. If they are specified with `-t`, the exit code is 1
 
 ### 🩺 Health check
 

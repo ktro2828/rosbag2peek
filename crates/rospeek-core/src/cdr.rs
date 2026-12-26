@@ -120,10 +120,15 @@ impl<'a> CdrDecoder<'a> {
     /// # Arguments
     /// * `schema` - ROS message schema
     pub fn decode(&mut self, schema: &MessageSchema) -> RosPeekResult<serde_json::Value> {
+        self.ensure_not_compressed()?;
+        self.decode_fields(schema)
+    }
+
+    pub(crate) fn ensure_not_compressed(&self) -> RosPeekResult<()> {
         if self.is_compressed {
             bail!("Message is compressed, run `ros2 bag convert` first");
         }
-        self.decode_fields(schema)
+        Ok(())
     }
 
     fn decode_fields(&mut self, schema: &MessageSchema) -> RosPeekResult<serde_json::Value> {
@@ -250,7 +255,7 @@ impl<'a> CdrDecoder<'a> {
         })
     }
 
-    fn decode_u32(&mut self) -> RosPeekResult<u32> {
+    pub(crate) fn decode_u32(&mut self) -> RosPeekResult<u32> {
         self.align_to(4)?;
         let buf = self.decode_bytes::<4>()?;
         Ok(match self.endianness {
@@ -310,13 +315,36 @@ impl<'a> CdrDecoder<'a> {
     }
 
     fn decode_string(&mut self) -> RosPeekResult<String> {
+        Ok(String::from_utf8(self.decode_string_bytes()?.to_vec())?)
+    }
+
+    /// Reads a string without copying it, which may not be valid UTF-8.
+    pub(crate) fn decode_string_bytes(&mut self) -> RosPeekResult<&'a [u8]> {
         let len = self.decode_u32()? as usize;
-        let mut buf = vec![0u8; len];
-        self.cursor.read_exact(&mut buf)?;
-        if buf.last() == Some(&0) {
-            buf.pop(); // null terminator (optional in ROS 2)
+        let bytes = self.read_slice(len)?;
+        // null terminator (optional in ROS 2)
+        Ok(bytes.strip_suffix(&[0]).unwrap_or(bytes))
+    }
+
+    /// Skips values whose type has the alignment and size.
+    pub(crate) fn skip(&mut self, align: usize, size: usize, count: usize) -> RosPeekResult<()> {
+        // nothing is written for empty arrays, not even the padding
+        if count > 0 {
+            self.align_to(align)?;
+            self.read_slice(size.saturating_mul(count))?;
         }
-        Ok(String::from_utf8(buf)?)
+        Ok(())
+    }
+
+    fn read_slice(&mut self, len: usize) -> RosPeekResult<&'a [u8]> {
+        let data = *self.cursor.get_ref();
+        let start = self.cursor.position() as usize;
+        let bytes = data
+            .get(start..)
+            .and_then(|rest| rest.get(..len))
+            .context("Message is shorter than expected")?;
+        self.cursor.set_position((start + len) as u64);
+        Ok(bytes)
     }
 }
 

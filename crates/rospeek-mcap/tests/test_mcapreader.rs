@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, fs::File, path::Path};
+use std::{collections::BTreeMap, fs::File, ops::ControlFlow, path::Path};
 
 use mcap::{WriteOptions, Writer, records::MessageHeader};
 use rospeek_core::{BagReader, DefinitionEncoding, MessageInfo, Stamp};
@@ -185,4 +185,54 @@ fn test_read_times_and_sizes() {
         stamp: Stamp::None,
     };
     assert_eq!(reader.read_message_infos(true).unwrap()["/topic"], [info]);
+}
+
+/// Visits messages up to the limit, and returns pairs of the topic and the time.
+fn visit(
+    reader: &dyn BagReader,
+    topics: &[&str],
+    since: Option<u64>,
+    until: Option<u64>,
+    limit: usize,
+) -> Vec<(String, u64)> {
+    let mut visited = Vec::new();
+    let flow = reader
+        .visit_messages(topics, since, until, &mut |topic, time, _| {
+            visited.push((topic.to_string(), time));
+            if visited.len() == limit {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            }
+        })
+        .unwrap();
+    assert_eq!(flow.is_break(), visited.len() == limit);
+    visited
+}
+
+#[test]
+fn test_visit_messages() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("test.mcap");
+    write_multi_topics(&path, WriteOptions::new());
+    let reader = McapReader::open(&path).unwrap();
+
+    // in the order of recording, and both channels of `/foo`
+    let visited = visit(&reader, &["/foo", "/bar"], None, None, 9);
+    assert_eq!(
+        visited,
+        [
+            ("/foo".to_string(), 30),
+            ("/bar".to_string(), 10),
+            ("/foo".to_string(), 20),
+            ("/foo".to_string(), 40)
+        ]
+    );
+    let visited = visit(&reader, &["/foo"], Some(20), Some(30), 9);
+    assert_eq!(
+        visited,
+        [("/foo".to_string(), 30), ("/foo".to_string(), 20)]
+    );
+    assert_eq!(visit(&reader, &["/foo"], None, None, 1).len(), 1);
+    assert!(visit(&reader, &[], None, None, 9).is_empty());
 }

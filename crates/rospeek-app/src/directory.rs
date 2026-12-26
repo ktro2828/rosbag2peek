@@ -1,13 +1,14 @@
 use std::{
     collections::{BTreeMap, HashMap},
     fs,
+    ops::ControlFlow,
     path::{Path, PathBuf},
 };
 
 use anyhow::{Context, bail};
 use rospeek_core::{
-    BagReader, BagStats, MessageDefinition, MessageInfo, RawMessage, RosPeekResult, Topic,
-    ns_to_iso, to_duration_sec,
+    BagReader, BagStats, MessageDefinition, MessageInfo, MessageVisitor, RawMessage, RosPeekResult,
+    Topic, ns_to_iso, to_duration_sec,
 };
 use yaml_rust2::YamlLoader;
 
@@ -111,6 +112,35 @@ impl BagReader for DirectoryReader {
         with_stamps: bool,
     ) -> RosPeekResult<HashMap<String, Vec<MessageInfo>>> {
         self.merge_files(|reader| reader.read_message_infos(with_stamps))
+    }
+
+    fn visit_messages(
+        &self,
+        topic_names: &[&str],
+        start_ns: Option<u64>,
+        end_ns: Option<u64>,
+        visit: &mut MessageVisitor,
+    ) -> RosPeekResult<ControlFlow<()>> {
+        for file in &self.files {
+            // skip the whole file without reading it
+            let has_topic = topic_names
+                .iter()
+                .any(|name| file.counts.contains_key(*name));
+            let stats = file.reader.stats();
+            let is_before = start_ns.is_some_and(|start| stats.end_ns < start);
+            let is_after = end_ns.is_some_and(|end| stats.start_ns > end);
+            if !has_topic || is_before || is_after {
+                continue;
+            }
+
+            let flow = file
+                .reader
+                .visit_messages(topic_names, start_ns, end_ns, visit)?;
+            if flow.is_break() {
+                return Ok(flow);
+            }
+        }
+        Ok(ControlFlow::Continue(()))
     }
 
     fn read_messages_range(
