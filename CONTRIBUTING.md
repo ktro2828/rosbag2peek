@@ -78,8 +78,10 @@ fix(gui): confirm to close the window during an export
 ```
 
 - **Types**: `feat`, `fix`, `perf`, `refactor`, `docs`, `test`, `ci`, `build` and `style`
-- **Scopes** (optional): `cli`, `tui`, `gui`, `core`, `mcap` and `db3`
+- **Scopes** (optional): `cli`, `app`, `tui`, `gui`, `core`, `mcap` and `db3`
 - Add `!` before the colon for breaking changes, such as `feat(cli)!: rename the app command to gui`
+
+Pull requests are labeled automatically by the types of their titles and the crates they change, and the draft of the next release lists the titles of `feat`, `fix`, `perf`, `docs` and breaking changes. Add the `skip-changelog` label to leave one out.
 
 > [!NOTE]
 > Pull requests are tested on Linux and Windows, and macOS is tested after merging. If your change may affect macOS, please say so.
