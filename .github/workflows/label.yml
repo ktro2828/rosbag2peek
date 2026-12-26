@@ -1,8 +1,7 @@
 name: label
 
 on:
-  # `pull_request` cannot label pull requests from forks, and this is safe as long as their code is not checked out
-  pull_request_target:
+  pull_request:
     types: [opened, reopened, synchronize, edited]
 
 permissions:
@@ -15,6 +14,8 @@ concurrency:
 
 jobs:
   label:
+    # the token is read-only for forks, and GitHub restricts `pull_request_target` by default
+    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
 
     steps:
