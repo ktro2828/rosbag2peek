@@ -24,6 +24,17 @@ pub(crate) enum SortOrder {
     Size,
 }
 
+/// Order of topics in the info command.
+#[derive(Debug, Clone, ValueEnum)]
+pub(crate) enum TopicOrder {
+    /// Alphabetical order of names
+    Name,
+    /// Alphabetical order of types
+    Type,
+    /// Largest number of messages first
+    Count,
+}
+
 #[derive(Subcommand)]
 pub(crate) enum Command {
     /// Show bag information and list all topics in the bag
@@ -33,6 +44,19 @@ pub(crate) enum Command {
             help = "Path to the bag directory or [.db3, .mcap] file"
         )]
         bag: PathBuf,
+
+        #[arg(
+            long,
+            value_name = "TEXT",
+            help = "List only topics whose name or type includes the text"
+        )]
+        filter: Option<String>,
+
+        #[arg(long, value_enum, default_value = "name", help = "Order of topics")]
+        sort: TopicOrder,
+
+        #[arg(long, help = "Print JSON, whose size is in bytes")]
+        json: bool,
     },
 
     /// Show the first N messages of a topic

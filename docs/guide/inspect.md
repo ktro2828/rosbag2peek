@@ -6,19 +6,70 @@
 
 ```console
 $ rospeek info robot_demo
-File:             robot_demo
-Bag size:         0.005 GiB
-Storage type:     Mcap
-Duration:         59.990184688 s
-Start:            2026-01-01 09:00:00
-End:              2026-01-01 09:00:59
-Topic Information:
-   - Topic: /battery_state | Type: sensor_msgs/msg/BatteryState | Count: 60 | Serialization Format: cdr
-   - Topic: /cmd_vel | Type: geometry_msgs/msg/Twist | Count: 551 | Serialization Format: cdr
-   ...
+Path:      robot_demo
+Format:    MCAP
+Size:      5.3 MiB
+Duration:  59.99 s
+Start:     2026-01-01 09:00:00.000537456 UTC
+End:       2026-01-01 09:00:59.990722144 UTC
+Messages:  15,932
+Topics:    8
+
+Topic               Count  Type
+/battery_state         60  sensor_msgs/msg/BatteryState
+/cmd_vel              551  geometry_msgs/msg/Twist
+/diagnostics           60  diagnostic_msgs/msg/DiagnosticArray
+...
+```
+
+In a bag with many topics, list only the ones whose name or type includes a text, or sort them:
+
+```bash
+rospeek info <BAG> --filter sensor_msgs
+rospeek info <BAG> --sort count
 ```
 
 To see the rate and size of topics as well, use [`check`](check.md).
+
+### JSON
+
+`--json` prints the same information for scripts, with the exact size:
+
+```console
+$ rospeek info robot_demo --filter /odom --json
+{
+  "path": "robot_demo",
+  "format": "mcap",
+  "size_bytes": 5597842,
+  "duration_sec": 59.990184688,
+  "start_time": "2026-01-01T09:00:00.000537456Z",
+  "end_time": "2026-01-01T09:00:59.990722144Z",
+  "start_ns": 1767258000000537456,
+  "end_ns": 1767258059990722144,
+  "message_count": 15932,
+  "topic_count": 8,
+  "topics": [
+    {
+      "name": "/odom",
+      "type": "nav_msgs/msg/Odometry",
+      "message_count": 3000,
+      "serialization_format": "cdr"
+    }
+  ]
+}
+```
+
+- `format` is `mcap` or `sqlite3`
+- `message_count` and `topic_count` are the ones of the whole bag, even with `--filter`
+- Times are `null` if the bag has no messages
+- Some tools round `start_ns` and `end_ns`, because they are larger than numbers in JavaScript can represent exactly. Use `start_time` and `end_time` there
+
+For example, dump all odometry topics with [jq](https://jqlang.org):
+
+```bash
+rospeek info <BAG> --filter nav_msgs/msg/Odometry --json | jq -r '.topics[].name' |
+  while read -r topic; do rospeek dump <BAG> -t "$topic"; done
+```
 
 ## Messages of a topic
 

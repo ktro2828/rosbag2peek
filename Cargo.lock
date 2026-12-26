@@ -3626,6 +3626,8 @@ dependencies = [
  "rospeek-core",
  "rospeek-gui",
  "rospeek-tui",
+ "serde",
+ "serde_json",
  "strsim",
  "tempfile",
 ]

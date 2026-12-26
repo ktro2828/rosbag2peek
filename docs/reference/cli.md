@@ -15,8 +15,14 @@
 ## info
 
 ```txt
-rospeek info <BAG>
+rospeek info [OPTIONS] <BAG>
 ```
+
+| Option            | Description                                                                                      | Default    |
+| ----------------- | ------------------------------------------------------------------------------------------------ | ---------- |
+| `--filter <TEXT>` | List only topics whose name or type includes the text                                            | All topics |
+| `--sort <SORT>`   | `name` or `type` for the alphabetical order, or `count` for the largest number of messages first | `name`     |
+| `--json`          | Print [JSON](../guide/inspect.md#json)                                                           | Text       |
 
 See [Inspect a bag](../guide/inspect.md).
 
